@@ -106,6 +106,6 @@ test('allow one follow-up with the receipt at the exact quota boundary', async (
   assert.deepEqual(counters, { turns: 2, tokens: 50 });
 });
 
-test('timeout, cancellation, Windows Job cleanup and fixture integrity', { timeout: 60_000 }, async () => {
+test('timeout, cancellation, Windows Job cleanup and fixture integrity', { timeout: 120_000 }, async () => {
   await exerciseFixture();
 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -8,6 +9,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 // accepts no target PID. The worker cannot spawn its child until assigned.
 const supervise = String.raw`
 $ErrorActionPreference = 'Stop'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+function Phase($name) {
+  [Console]::Error.WriteLine("Job probe: $name at $($clock.ElapsedMilliseconds) ms")
+}
+Phase 'compiling native bindings'
 Add-Type -Name Job -Namespace Probe -MemberDefinition @'
 [DllImport("kernel32.dll", SetLastError=true)]
 public static extern IntPtr CreateJobObjectW(IntPtr attributes, IntPtr name);
@@ -18,6 +24,7 @@ public static extern bool TerminateJobObject(IntPtr job, uint exitCode);
 [DllImport("kernel32.dll")]
 public static extern bool CloseHandle(IntPtr handle);
 '@
+Phase 'creating job'
 $job = [Probe.Job]::CreateJobObjectW([IntPtr]::Zero, [IntPtr]::Zero)
 if ($job -eq [IntPtr]::Zero) { throw 'Cannot create job' }
 $worker = New-Object System.Diagnostics.Process
@@ -32,12 +39,14 @@ try {
     $worker.Kill()
     throw 'Cannot assign worker to job'
   }
+  Phase 'waiting for worker receipt'
   $worker.StandardInput.WriteLine('start')
   $ready = $worker.StandardOutput.ReadLineAsync()
   if (!$ready.Wait(10000) -or !$ready.Result) { throw 'Missing child receipt' }
   $leaf = Get-Process -Id ([int]$ready.Result)
   $null = $leaf.Handle
   if ($worker.WaitForExit(300) -or $leaf.HasExited) { throw 'Tree exited before timeout' }
+  Phase 'terminating tree'
   if (![Probe.Job]::TerminateJobObject($job, 73)) { throw 'Job termination failed' }
   foreach ($p in @($worker, $leaf)) {
     if (!$p.WaitForExit(3000) -or $p.ExitCode -ne 73) { throw 'Forced exit not confirmed' }
@@ -47,14 +56,21 @@ try {
   [void][Probe.Job]::TerminateJobObject($job, 73)
   [void][Probe.Job]::CloseHandle($job)
   $worker.Dispose()
+  Phase 'disposed'
 }
 `;
 
 export function checkForcedCleanup(cwd: string) {
   const system = process.env.SystemRoot!;
-  const output = execFileSync(join(system, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-Command', supervise], {
-      cwd, timeout: 25_000, encoding: 'utf8', windowsHide: true,
+  // PowerShell 7 compiles Add-Type in-process on hosted runners. Keep 5.1 for local Windows.
+  const modern = join(system, '..', 'Program Files/PowerShell/7/pwsh.exe');
+  const supervisor = existsSync(modern) ? modern : join(system, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const startupAllowance = 60_000;
+  console.log('Job probe: starting supervisor', supervisor === modern ? '7' : '5.1');
+  const output = execFileSync(supervisor,
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', supervise], {
+      cwd, timeout: startupAllowance + 25_000, encoding: 'utf8', windowsHide: true,
+      stdio: ['ignore', 'pipe', 'inherit'],
       env: { SystemRoot: system, TEMP: cwd, TMP: cwd, PROBE_NODE: process.execPath, PROBE_SCRIPT: import.meta.filename },
     });
   const pids = output.trim().split(/\s+/).map(Number);
