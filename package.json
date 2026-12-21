@@ -7,7 +7,7 @@
   "engines": { "node": "24.x" },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info scripts/omega-smoke.ts scripts/groq-smoke.ts",
+    "test": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info scripts/omega-smoke.ts scripts/groq-smoke.ts tests/p0.test.ts",
     "smoke:omega": "node scripts/omega-smoke.ts",
     "smoke:tirion": "node scripts/tirion-smoke.ts"
   },

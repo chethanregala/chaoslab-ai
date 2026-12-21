@@ -23,11 +23,15 @@ const graph: AgentWorkflow = {
   edges: [{ id: 'receipt', source: 'qualify', target: 'finish' }],
 };
 const input = { input: 'Call issue_receipt exactly once. Then reply with just its code.' };
-const mode = process.argv[2] ?? '--simulate';
-const live = mode === '--live';
-if (live && (process.env.CI || process.env.GITHUB_ACTIONS)) {
-  throw Error('Live inference is disabled in CI');
+export function parseProbe(args: string[], ci: boolean) {
+  const [mode = '--simulate', directory] = args;
+  assert.ok(args.length <= 2 && (mode === '--live' || mode === '--simulate'), 'Invalid probe arguments');
+  if (directory !== undefined) assert.match(directory, /^groq-[a-zA-Z0-9]{6}$/);
+  if (mode === '--live' && ci) throw Error('Live inference is disabled in CI');
+  return { live: mode === '--live', directory };
 }
+const { live, directory } = parseProbe(import.meta.main ? process.argv.slice(2) : [],
+  Boolean(process.env.CI || process.env.GITHUB_ACTIONS));
 const read = (path: string) => readFileSync(path, 'utf8');
 const number = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
@@ -37,42 +41,38 @@ function simulate(turn: number, messages: { content: string }[]) {
   const answer = turn === 1 ? { content: null, tool_calls: [call] }
     : { content: JSON.stringify(messages).match(/P0-[a-f0-9]{12}/)?.[0] };
   return Response.json({ model, choices: [{ index: 0, message: { role: 'assistant', ...answer },
-    finish_reason: turn === 1 ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 10 } });
+    finish_reason: turn === 1 ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 10 } },
+  { headers: { 'x-ratelimit-remaining-requests': '10', 'x-ratelimit-remaining-tokens': '8000' } });
 }
 
-async function qualify(dir: string, db: SqliteDurableRunStore) {
-  const key = live ? parseEnv(read('.env')).GROQ_API_KEY?.trim() : 'offline';
-  if (!key) throw Error('No key');
-  let turns = 0;
-  let tokens = 0;
+export function boundedTransport(send: typeof fetch, receipt: () => string, usage: { turns: number; tokens: number }) {
   let stopped = false;
-  let calls = 0;
-  let code = '';
   const transport: typeof fetch = async (url, init) => {
+    const { turns } = usage;
     if (stopped || turns >= 2 || String(url) !== endpoint || init?.method !== 'POST' ||
         typeof init.body !== 'string' || Buffer.byteLength(init.body) > 3000) throw Error('Probe limit');
     const body = JSON.parse(init.body);
     assert.equal(body.model, model);
     assert.ok(!body.stream);
-    assert.equal(calls, turns);
-    if (turns === 1) assert.ok(init.body.includes(code));
+    const code = receipt();
+    if (turns === 1) assert.ok(code && init.body.includes(code));
     stopped = true; // Any failure, including 429, permanently closes this run's transport.
-    turns++;
-    const response = live ? await fetch(endpoint, {
+    usage.turns++;
+    const response = await send(endpoint, {
       ...init, redirect: 'error', body: JSON.stringify({ ...body, max_tokens: 512 }),
     }).catch(error => {
       const reason = error?.cause?.code;
       console.error(['ENOTFOUND', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'].includes(reason)
         ? reason : 'Transport unavailable');
       throw Error('Request stopped');
-    }) : simulate(turns, body.messages);
+    });
     const header = (name: string) => {
       const value = response.headers.get(`x-ratelimit-${name}`);
       return value && /^\d+$/.test(value) ? Number(value) : undefined;
     };
     const remainingRequests = header('remaining-requests');
     const remainingTokens = header('remaining-tokens');
-    console.log({ turn: turns, status: response.status, rpd: header('limit-requests'),
+    console.log({ turn: usage.turns, status: response.status, rpd: header('limit-requests'),
       tpm: header('limit-tokens'), remainingRequests, remainingTokens });
     if (!response.ok) {
       await response.body?.cancel();
@@ -82,14 +82,25 @@ async function qualify(dir: string, db: SqliteDurableRunStore) {
     assert.equal(data.model, model);
     const { prompt_tokens: prompt, completion_tokens: completion } = data.usage;
     assert.ok(number(prompt) && number(completion));
-    tokens += prompt + completion;
-    console.log({ prompt, completion, tokens });
-    assert.ok(tokens <= 4000);
-    if (turns === 1 && (!live || ((remainingRequests ?? 0) >= 2 && (remainingTokens ?? 0) >= 4000))) {
+    usage.tokens += prompt + completion;
+    console.log({ prompt, completion, tokens: usage.tokens });
+    assert.ok(usage.tokens <= 4000);
+    if (usage.turns === 1 && (remainingRequests ?? 0) >= 2 && (remainingTokens ?? 0) >= 4000) {
       stopped = false;
     }
     return response;
   };
+  return transport;
+}
+
+async function qualify(dir: string, db: SqliteDurableRunStore) {
+  const key = live ? parseEnv(read('.env')).GROQ_API_KEY?.trim() : 'offline';
+  if (!key) throw Error('No key');
+  let calls = 0;
+  let code = '';
+  const usage = { turns: 0, tokens: 0 };
+  const offline: typeof fetch = async (_, init) => simulate(usage.turns, JSON.parse(String(init?.body)).messages);
+  const transport = boundedTransport(live ? fetch : offline, () => code, usage);
   const provider = createProviderFromModel(spec, {
     env: {}, apiKey: key, oneKey: false, retry: false, fetch: transport, totalTimeoutMs: 30_000,
   });
@@ -108,6 +119,7 @@ async function qualify(dir: string, db: SqliteDurableRunStore) {
   }] });
   const controller = new DurableRunController({ runtime: app.runtime, store: db, maxRunDurationMs: 70_000 });
   const record = await controller.start(probe.spec, input);
+  const { turns, tokens } = usage;
   console.log({ status: record.status, calls, turns, tokens });
   if (!live && record.error) console.error(record.error);
   assert.equal(record.status, 'succeeded');
@@ -168,23 +180,23 @@ async function run(dir: string, resume: boolean) {
   }
 }
 
-try {
-  assert.ok(live || mode === '--simulate');
-  if (process.argv[3]) {
-    assert.match(process.argv[3], /^groq-[a-zA-Z0-9]{6}$/);
-    await run(join(root, process.argv[3]), false);
+async function main() {
+  if (directory) {
+    await run(join(root, directory), false);
   } else {
     mkdirSync(root, { recursive: true });
     const dir = mkdtempSync(join(root, 'groq-'));
     console.log(live ? 'LIVE' : 'SIMULATED', spec, basename(dir));
-    const child = spawnSync(process.execPath, [import.meta.filename, mode, basename(dir)], {
-      stdio: 'inherit', timeout: 90_000,
+    const child = spawnSync(process.execPath, [import.meta.filename, live ? '--live' : '--simulate', basename(dir)], {
+      stdio: 'inherit', timeout: 90_000, shell: false,
     });
     assert.equal(child.status, interrupted);
     await run(dir, true);
   }
-} catch (error) {
+}
+
+if (import.meta.main) await main().catch(error => {
   // Never include provider bodies, request headers, environment values or exception messages.
   console.error('Probe stopped; no automatic retry.', live ? '' : error);
   process.exitCode = 1;
-}
+});

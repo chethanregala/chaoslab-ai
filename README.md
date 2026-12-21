@@ -12,7 +12,7 @@ npm run typecheck
 npm test
 ```
 
-On Windows PowerShell use `npm.cmd`. No model account or `.env` is required. The tests exercise real Omega SQLite persistence and checkpoint recovery, with a **simulated** Groq transport and deterministic tool receipt. Node generates `lcov.info` for the scripts exercised; this is not whole-project coverage. The optional `npm.cmd run smoke:tirion` checks the installed CLI version and Windows process cleanup, not a live repair.
+On Windows PowerShell use `npm.cmd`. No model account or `.env` is required. The tests exercise real Omega SQLite persistence and checkpoint recovery, with a **simulated** Groq transport and deterministic tool receipt. Node generates `lcov.info` for the scripts exercised; this is not whole-project coverage. Windows CI exercises process cleanup without a Tirion install. The optional `npm.cmd run smoke:tirion` also checks the CLI version, not a live repair. Set `CHAOSLAB_TIRION_EXE` to the canonical absolute path of a trusted local `tirion.exe` and `CHAOSLAB_TIRION_SHA256` to its independently verified SHA-256 digest. No PATH lookup is used.
 
 ## P0 evidence — December 20, 2026
 

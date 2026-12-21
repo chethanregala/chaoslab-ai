@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # Exercise the real Windows Job cleanup path in the same coverage run.
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,8 +30,12 @@ jobs:
       - name: Offline recovery tests and LCOV
         run: |
           npm test
-          test -s lcov.info
-          grep -q '^SF:scripts/' lcov.info
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($script in 'omega-smoke', 'groq-smoke', 'tirion-smoke', 'forced-cleanup') {
+            if (!(Select-String -Quiet -Path lcov.info -Pattern "^SF:scripts[\\/]$script\.ts$")) {
+              throw "Missing coverage for $script"
+            }
+          }
       # Never run a privileged pull_request_target workflow against fork code.
       - name: SonarQube Cloud scan and quality gate
         if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
