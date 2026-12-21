@@ -9,6 +9,9 @@ lerna-debug.log*
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
+# Private execution evidence, fixtures and SQLite state
+/.chaoslab/
+
 # Runtime data
 pids
 *.pid
@@ -21,6 +24,7 @@ lib-cov
 # Coverage directory used by tools like istanbul
 coverage
 *.lcov
+/lcov.info
 
 # nyc test coverage
 .nyc_output

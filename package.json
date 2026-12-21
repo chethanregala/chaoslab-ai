@@ -1,0 +1,19 @@
+{
+  "name": "chaoslab-ai",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info scripts/omega-smoke.ts scripts/groq-smoke.ts tests/p0.test.ts",
+    "smoke:omega": "node scripts/omega-smoke.ts",
+    "smoke:tirion": "node scripts/tirion-smoke.ts"
+  },
+  "dependencies": { "@future-agi/omega-core": "1.8.0" },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,44 @@
+name: P0 verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # Exercise the real Windows Job cleanup path in the same coverage run.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --strict-peer-deps --no-audit --no-fund
+      - run: npm run typecheck
+      - name: Offline recovery tests and LCOV
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($script in 'omega-smoke', 'groq-smoke', 'tirion-smoke', 'forced-cleanup') {
+            if (!(Select-String -Quiet -Path lcov.info -Pattern "^SF:scripts[\\/]$script\.ts$")) {
+              throw "Missing coverage for $script"
+            }
+          }
+      # Never run a privileged pull_request_target workflow against fork code.
+      - name: SonarQube Cloud scan and quality gate
+        if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
+        uses: SonarSource/sonarqube-scan-action@c7ee0f9df90b7aa20e8dcf9695dcfe2e7da5b4f2 # v7.2.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
