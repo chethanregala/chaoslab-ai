@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+import { AgentWorkflowRunner, createOmega, FileOmegaDurableTaskJournalStore, SqliteDurableRunStore,
+  tool, type AgentWorkflow } from '@future-agi/omega-core';
+import { dispatch, type Session } from './agents.ts';
+import { openLedger, Paused, pipelineMs } from './budget.ts';
+import { stages, type Evidence, type Stage, type Verdict } from './contracts.ts';
+import { explore, hash, original, read, reproduce, save, source } from './discovery.ts';
+import { guard, repair, verifyArtifacts, workspace, type Worker } from './guardian.ts';
+import { verifyReceipt } from './protocol.ts';
+import { runTirion } from './worker.ts';
+import { trustedTirion } from '../scripts/tirion-smoke.ts';
+
+const root = resolve('.chaoslab/p1');
+const graph: AgentWorkflow = {
+  id: 'checkout-v1', name: 'Checkout crew',
+  nodes: [...stages.map(id => ({ id, kind: 'tool' as const, config: { tool: `stage_${id}`, arguments: {} } })),
+    { id: 'done', kind: 'output' }],
+  edges: stages.map((id, index) => ({ id: `after_${id}`, source: id, target: stages[index + 1] ?? 'done' })),
+};
+
+type Options = { resume?: string; signal?: AbortSignal } & (
+  { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; interruptAfter?: Stage } | { mode: 'DEMO_LIVE' }
+);
+const unpack = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+function sealed(path: string, data: unknown) {
+  const json = JSON.stringify(data);
+  save(path, JSON.stringify({ json, digest: hash(json) }));
+}
+function load(path: string) {
+  const { json, digest } = unpack(path);
+  assert.equal(hash(json), digest, 'Invalid evidence');
+  return JSON.parse(json);
+}
+function previous<K extends Stage>(dir: string, stage: K): Evidence[K] {
+  return load(join(dir, `${stage}.json`));
+}
+
+async function perform(dir: string, stage: Stage, options: Options, signal: AbortSignal) {
+  switch (stage) {
+    case 'Explorer': return explore(2026);
+    case 'Reproduction': return reproduce(dir, previous(dir, 'Explorer'));
+    case 'Repair': return options.mode === 'SIMULATED'
+      ? repair(dir, previous(dir, 'Reproduction'), options.worker, 'offline fixture', signal)
+      : repair(dir, previous(dir, 'Reproduction'), runTirion, 'Tirion', signal);
+    case 'Guardian': return guard(dir, previous(dir, 'Reproduction'), previous(dir, 'Repair'));
+  }
+}
+
+async function transition(dir: string, stage: Stage, options: Options, session: Session) {
+  const index = stages.indexOf(stage);
+  const parent = index ? stages[index - 1] : undefined;
+  const receipt = join(dir, `${stage}.receipt`);
+  const evidence = join(dir, `${stage}.json`);
+  if (parent) load(join(dir, `${parent}.receipt`));
+  if (existsSync(receipt)) return load(receipt).runId;
+  // Exclusive intent is a fence: ambiguous external effects are never automatically repeated.
+  save(join(dir, `${stage}.intent`), new Date().toISOString());
+  const input = parent ? JSON.stringify(previous(dir, parent)) : 'Check nonnegative payable cents.';
+  const record = await dispatch(session, stage, input, async signal => {
+    const result = await perform(dir, stage, options, signal);
+    signal.throwIfAborted();
+    if (stage === 'Repair') {
+      assert.ok('patch' in result);
+      assert.equal(result.patch, hash(read(join(dir, 'candidate.patch'))));
+      assert.equal(result.after, hash(read(join(workspace(dir), 'price.ts'))));
+    }
+    sealed(evidence, result);
+    return result;
+  }).catch(error => {
+    if (error instanceof Paused) save(join(dir, 'paused'), stage);
+    throw error;
+  });
+  sealed(receipt, { ...record, digest: hash(read(evidence)) });
+  return record.runId;
+}
+
+async function validate(dir: string, session: Session) {
+  const completed: Stage[] = [];
+  for (const stage of stages) {
+    const receipt = join(dir, `${stage}.receipt`);
+    if (!existsSync(receipt)) {
+      if (existsSync(join(dir, `${stage}.intent`))) throw Error('Uncertain stage');
+      continue;
+    }
+    assert.equal(stage, stages[completed.length]);
+    const result = load(receipt);
+    assert.equal(result.agent, stage);
+    assert.equal(result.digest, hash(read(join(dir, `${stage}.json`))));
+    const record = await session.store.get(result.runId);
+    assert.equal(record?.status, 'succeeded');
+    assert.equal(record.output?.content, result.ack);
+    verifyReceipt(dir, stage, result.ack);
+    completed.push(stage);
+  }
+  if (completed.includes('Guardian') && previous(dir, 'Guardian').verdict === 'LOCAL_PASS') {
+    verifyArtifacts(dir, previous(dir, 'Reproduction'), previous(dir, 'Repair'));
+  }
+  return completed;
+}
+
+async function execute(dir: string, options: Options, session: Session): Promise<Verdict> {
+  const completed = await validate(dir, session);
+  const checkpoint = join(dir, 'checkpoint.json');
+  if (completed.length === stages.length && existsSync(join(dir, 'complete'))) return previous(dir, 'Guardian').verdict;
+  const runner = new AgentWorkflowRunner({
+    runtime: createOmega({ tools: stages.map(stage => tool({ name: `stage_${stage}`, description: stage,
+      execute: async () => transition(dir, stage, options, session) })) }).runtime,
+    journal: { store: new FileOmegaDurableTaskJournalStore(join(dir, 'journal.json')), runId: session.run },
+    onCheckpoint(value) {
+      sealed(`${checkpoint}.tmp`, value);
+      renameSync(`${checkpoint}.tmp`, checkpoint);
+      if (options.mode === 'SIMULATED' && options.interruptAfter &&
+          value.nextNodeIds.includes(graph.edges[stages.indexOf(options.interruptAfter)].target)) {
+        throw Error('Simulated interruption');
+      }
+    },
+  });
+  const input = { input: session.run };
+  const result = existsSync(checkpoint)
+    ? await runner.resume(graph, input, { checkpoint: load(checkpoint) }) : await runner.run(graph, input);
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(await validate(dir, session), stages);
+  save(join(dir, 'complete'), new Date().toISOString());
+  return previous(dir, 'Guardian').verdict;
+}
+
+export async function pipeline(options: Options) {
+  const deadline = Date.now() + pipelineMs;
+  const timeout = AbortSignal.timeout(pipelineMs);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+  const live = options.mode === 'DEMO_LIVE';
+  if (live) {
+    if (process.env.CI || process.env.GITHUB_ACTIONS) throw Error('No live CI');
+    assert.equal(process.platform, 'win32');
+    trustedTirion(process.env.CHAOSLAB_TIRION_EXE ?? '', process.env.CHAOSLAB_TIRION_SHA256 ?? '');
+  }
+  mkdirSync(root, { recursive: true });
+  assert.equal(realpathSync.native(root), root);
+  if (options.resume !== undefined) assert.match(options.resume, /^run-[A-Za-z0-9]{6}$/);
+  const dir = options.resume ? join(root, options.resume) : mkdtempSync(join(root, 'run-'));
+  assert.equal(realpathSync.native(dir), dir);
+  const run = basename(dir);
+  const identity = { run, mode: options.mode, source: hash(read(source)), tests: hash(read(original)), version: graph.id };
+  const manifest = join(dir, 'manifest.json');
+  if (options.resume) assert.deepEqual(load(manifest), identity);
+  else sealed(manifest, identity);
+  const store = await SqliteDurableRunStore.open(join(dir, 'omega.sqlite'));
+  const ledger = openLedger(join(live ? root : dir, 'usage.sqlite'));
+  const session = { run, dir, mode: options.mode, ledger, store, signal, deadline,
+    offline: options.mode === 'SIMULATED' ? options.offline : undefined };
+  let verdict: Verdict;
+  try {
+    session.signal.throwIfAborted();
+    verdict = await execute(dir, options, session);
+  } catch {
+    verdict = existsSync(join(dir, 'paused')) || ledger.prepare("SELECT 1 FROM usage WHERE state!='ok'").get() || session.signal.aborted
+      ? 'BLOCKED' : 'NEEDS_REVIEW';
+  } finally {
+    store.close();
+    ledger.close();
+  }
+  const report = { run, mode: options.mode, verdict, completed: stages.filter(s => existsSync(join(dir, `${s}.receipt`))) };
+  writeFileSync(join(dir, 'status.json'), JSON.stringify(report), { flush: true });
+  return report;
+}
+
+if (import.meta.main) {
+  const [, , command, resume, ...extra] = process.argv;
+  if (command !== '--live' || extra.length) throw Error('Expected --live [run-id]');
+  const cancel = new AbortController();
+  process.once('SIGINT', () => cancel.abort());
+  try {
+    const result = await pipeline({ mode: 'DEMO_LIVE', resume, signal: cancel.signal });
+    console.log(result);
+    if (result.verdict !== 'LOCAL_PASS') process.exitCode = 1;
+  } catch {
+    console.error('Pipeline blocked: check the run identifier, environment and protected evidence.');
+    process.exitCode = 1;
+  }
+}
