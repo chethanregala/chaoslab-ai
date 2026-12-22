@@ -7,6 +7,7 @@ import { model, openLedger } from '../src/budget.ts';
 import { stages } from '../src/contracts.ts';
 import { hash, read, source } from '../src/discovery.ts';
 import { pipeline } from '../src/pipeline.ts';
+import { reconcile } from '../src/reconcile.ts';
 import { protocol, tools } from '../src/protocol.ts';
 
 const mode = 'SIMULATED';
@@ -110,10 +111,58 @@ for (const [label, reason, reply] of bad) {
   });
 }
 
+function replayFixture(reply: () => Response): typeof fetch {
+  return async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.tools[0].function.name === tools.Reproduction) return reply();
+    const token = JSON.stringify(body.messages).match(/ACK-[a-f0-9]{16}/)?.[0];
+    return token ? answer('stop', [], token) : answer('tool_calls', [call(tools.Explorer)]);
+  };
+}
+
+for (const args of ['{"seed":2026,"path":"7:0:1:0"}', '{"seed":-1}', '{"path":"../outside"}', '{"command":"unsafe-input"}']) {
+  test(`bound replay rejects model overrides: ${args}`, async t => {
+    const offline = t.mock.fn(replayFixture(() => answer('tool_calls', [call(tools.Reproduction, args)])));
+    const result = await pipeline({ mode, offline, worker: async () => assert.fail('unexpected repair') });
+    assert.deepEqual(result.completed, ['Explorer']);
+    assert.equal(result.verdict, 'NEEDS_REVIEW');
+    assert.equal(offline.mock.callCount(), 3);
+    const events = history(result.run).events.filter(e => e.stage === 'Reproduction');
+    assert.equal(events.at(-1)?.reason, 'invalid-arguments');
+    assert.ok(!events.some(e => e.event === 'TOOL_EXECUTION_STARTED'));
+  });
+}
+
+test('HTTP 400 tool_use_failed stays blocked after actual-consumption settlement', async t => {
+  const offline = t.mock.fn(replayFixture(() => Response.json({ error: { code: 'tool_use_failed',
+    type: 'invalid_request_error', message: 'private-body' } }, { status: 400 })));
+  const result = await pipeline({ mode, offline, worker: async () => assert.fail('unexpected repair') });
+  assert.equal(result.verdict, 'BLOCKED');
+  assert.deepEqual(result.completed, ['Explorer']);
+  assert.equal(offline.mock.callCount(), 3);
+  const dir = join(root, result.run);
+  const db = openLedger(dir);
+  t.after(() => db.close());
+  const failed = db.prepare(`SELECT * FROM provider_failures JOIN events USING(request) WHERE event='REQUEST_STOPPED'`).get()!;
+  assert.equal(failed.status, 400);
+  assert.equal(failed.providerCode, 'tool_use_failed');
+  assert.equal(failed.reason, 'invalid-request');
+  assert.equal(failed.disposition, 'unknown');
+  assert.doesNotMatch(JSON.stringify(failed), /private-body/);
+  const original = db.prepare('SELECT * FROM usage ORDER BY id').all();
+  assert.equal(original[2].state, 'paused');
+  const args = ['--authorize', String(failed.request), 'provider-actual', '318', hash('fixture provider export')];
+  assert.equal(reconcile(db, args).inserted, true);
+  assert.equal(reconcile(db, args).inserted, false);
+  assert.deepEqual(db.prepare('SELECT * FROM usage ORDER BY id').all(), original);
+  assert.equal(db.prepare("SELECT tokens FROM effective_usage WHERE state='settled'").get()?.tokens, 318);
+  assert.deepEqual(JSON.parse(read(join(dir, 'status.json'))), result);
+});
+
 type Fault = 'wrong-ack' | 'unexpected-call' | 'execution' | 'success';
 for (const fault of ['success', 'wrong-ack', 'unexpected-call', 'execution'] as Fault[]) {
   test(`SIMULATED four-agent Omega contract, Repair: ${fault}`, async () => {
-    const bodies: { tools: { function: { name: string; parameters: { additionalProperties: boolean } } }[];
+    const bodies: { messages: unknown[]; tools: { function: { name: string; parameters: { additionalProperties: boolean } } }[];
       tool_choice: unknown; parallel_tool_calls: boolean; reasoning_effort: string; max_tokens: number }[] = [];
     const offline: typeof fetch = async (_, init) => {
       const body = JSON.parse(String(init?.body));
@@ -140,6 +189,10 @@ for (const fault of ['success', 'wrong-ack', 'unexpected-call', 'execution'] as 
       const name = tools[stages[Math.floor(i / 2)]];
       assert.deepEqual(body.tools.map((x: {function: {name: string}}) => x.function.name), [name]);
       assert.equal(body.tools[0].function.parameters.additionalProperties, false);
+      assert.deepEqual(body.tools[0].function.parameters, { type: 'object', properties: {}, additionalProperties: false });
+      const messages = JSON.stringify(body.messages);
+      assert.match(messages, /exactly \{\}/);
+      assert.doesNotMatch(messages, /seed|shrinks|replays|candidate\.patch|7:0:1:0|2026|"path"/);
       assert.deepEqual(body.tool_choice, i % 2 ? 'none' : { type: 'function', function: { name } });
       assert.equal(body.parallel_tool_calls, false);
       assert.equal(body.reasoning_effort, 'low');

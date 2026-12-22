@@ -35,7 +35,7 @@ export interface Session {
   mode: Mode; run: string; dir: string; offline?: typeof fetch; ledger: DatabaseSync; store: SqliteDurableRunStore; signal: AbortSignal; deadline: number;
 }
 
-export async function dispatch(session: Session, stage: Stage, handoff: string, action: (signal: AbortSignal) => Promise<unknown>) {
+export async function dispatch(session: Session, stage: Stage, action: (signal: AbortSignal) => Promise<unknown>) {
   const { mode, run, ledger, store, signal } = session;
   const live = mode === 'DEMO_LIVE';
   const name = tools[stage];
@@ -55,19 +55,19 @@ export async function dispatch(session: Session, stage: Stage, handoff: string, 
       init?.signal?.throwIfAborted();
       return accepted;
     }, ...deadlines satisfies ModelStreamStallOptions });
-  const capability = tool({ name, description: duties[stage],
+  const capability = tool({ name, description: `${duties[stage]} No parameters. All inputs are already bound by the application.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, execute: async (_, context) => {
     const active = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
     active.throwIfAborted();
     return contract.execute(() => action(active));
   } });
   const specialist = agent({ name: stage, model: spec, tools: [capability],
-    instructions: `Call ${name} once with {}. Then copy only the exact ack value from its result.` });
+    instructions: `Call ${name} once with exactly {}. Never add fields or infer arguments. Then copy only the exact ack value from its result.` });
   const runtime = createOmega({ agents: [specialist], providers: [{ id: spec, supports: provider.supports,
     generate: request => provider.generate({ ...request, toolChoice: contract.choice(), parallelToolCalls: false,
       reasoningEffort: 'low', signal: request.signal ? AbortSignal.any([request.signal, signal]) : signal }) }] }).runtime;
   const controller = new DurableRunController({ runtime, store, maxRunDurationMs: 600_000 });
-  const record = await controller.start(specialist.spec, { input: handoff }, { retry: { maxAttempts: 1 } });
+  const record = await controller.start(specialist.spec, { input: 'Execute the bound operation with no arguments.' }, { retry: { maxAttempts: 1 } });
   if (paused) throw new Paused('Provider unavailable');
   assert.equal(record.status, 'succeeded');
   const ack = contract.finishStage(record.output?.content);
