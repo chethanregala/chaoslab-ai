@@ -141,7 +141,7 @@ export function protocol(db: DatabaseSync, run: string, dir: string, stage: Stag
       challenge = ack;
       checkReceipt();
       log('TOOL_RECEIPT_CREATED');
-      return { ack, result: encoded };
+      return { ack };
     } catch {
       log('TOOL_EXECUTION_FAILED', 'execution');
       return reject('execution');

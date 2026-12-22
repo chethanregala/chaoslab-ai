@@ -56,12 +56,16 @@ async function transition(dir: string, stage: Stage, options: Options, session: 
   const parent = index ? stages[index - 1] : undefined;
   const receipt = join(dir, `${stage}.receipt`);
   const evidence = join(dir, `${stage}.json`);
-  if (parent) load(join(dir, `${parent}.receipt`));
+  // Keep trusted handoffs local: the provider must never reconstruct the previous stage's arguments.
+  if (parent) {
+    const prior = load(join(dir, `${parent}.receipt`));
+    assert.equal(prior.digest, hash(read(join(dir, `${parent}.json`))));
+    previous(dir, parent);
+  }
   if (existsSync(receipt)) return load(receipt).runId;
   // Exclusive intent is a fence: ambiguous external effects are never automatically repeated.
   save(join(dir, `${stage}.intent`), new Date().toISOString());
-  const input = parent ? JSON.stringify(previous(dir, parent)) : 'Check nonnegative payable cents.';
-  const record = await dispatch(session, stage, input, async signal => {
+  const record = await dispatch(session, stage, async signal => {
     const result = await perform(dir, stage, options, signal);
     signal.throwIfAborted();
     if (stage === 'Repair') {

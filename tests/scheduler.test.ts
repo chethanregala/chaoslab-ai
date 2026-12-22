@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { openLedger } from '../src/budget.ts';
+import { stages } from '../src/contracts.ts';
+import { tools } from '../src/protocol.ts';
 import { admission, create, loadNight, overnight, own, persist, simulated, validate } from '../src/night.ts';
 import { cli } from '../src/schedule.ts';
 import { resume } from '../src/scheduler.ts';
@@ -123,6 +125,29 @@ test('kill actual scheduler after durable Repair; resume same Omega job, continu
   assert.equal(result.resources?.repairIntents, 2);
   assert.equal(result.resources?.requests, 16);
   assert.equal(result.resources.tokens, 2400);
+  // Both the recovered slot and the fresh slot must retain one complete protocol
+  // sequence per stage in the same disposable ledger, without replaying Repair.
+  const db = openLedger(night(id));
+  try {
+    assert.equal(db.prepare('SELECT count(*) n FROM usage').get()?.n, 16);
+    const events = db.prepare(`SELECT event, tool, argumentsValid, receipt FROM protocol_events
+      WHERE run=? AND stage=? ORDER BY id`);
+    for (const job of result.jobs) {
+      assert.equal(job.proof?.baselineRed, true);
+      assert.equal(job.proof?.regressionGreen, true);
+      assert.equal(job.proof?.propertyCases, 600);
+      assert.deepEqual(job.proof?.done, stages);
+      for (const stage of stages) {
+        const rows = events.all(job.run!, stage);
+        assert.deepEqual(rows.map(row => row.event), ['MODEL_RESPONSE_RECEIVED', 'TOOL_CALL_REQUESTED',
+          'TOOL_CALL_VALIDATED', 'TOOL_EXECUTION_STARTED', 'TOOL_EXECUTION_COMPLETED', 'TOOL_RECEIPT_CREATED',
+          'MODEL_RESPONSE_RECEIVED', 'ACKNOWLEDGMENT_VALIDATED']);
+        assert.equal(rows[2].tool, tools[stage]);
+        assert.equal(rows[2].argumentsValid, 1);
+        assert.equal(rows[7].receipt, 1);
+      }
+    }
+  } finally { db.close(); }
   assert.equal(result.uniqueDefects, 1);
   assert.equal(result.discoveries, 2);
   assert.equal(result.latestGuardian, 'LOCAL_PASS');
