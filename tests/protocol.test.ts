@@ -55,14 +55,14 @@ test('missing receipt blocks a second turn before transport', () => {
 });
 
 test('temporary P1.8 ledger upgrades additively; a replaced receipt prevents continuation', async () => {
-  const dir = mkdtempSync(join(root, 'protocol-'));
-  const path = join(dir, 'test.sqlite');
+  const dir = mkdtempSync(join(root, 'test-'));
+  const path = join(dir, 'usage.sqlite');
   const old = new DatabaseSync(path);
   old.exec(`CREATE TABLE usage(id INTEGER PRIMARY KEY, run TEXT, stage TEXT, at INTEGER, tokens INTEGER,
     state TEXT, requestsLeft INTEGER, tokensLeft INTEGER, tokenLimit INTEGER);
     INSERT INTO usage(run,tokens,state) VALUES('fixture',123,'ok')`);
   old.close();
-  const db = openLedger(path);
+  const db = openLedger(dir);
   try {
     const gate = protocol(db, 'offline', dir, 'Explorer');
     gate.begin(wire());

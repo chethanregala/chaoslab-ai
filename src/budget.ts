@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import timers from 'node:timers/promises';
+import { database } from './storage.ts';
 
 export const model = 'openai/gpt-oss-20b';
 const endpoint = 'https://api.groq.com/openai/v1/chat/completions';
@@ -16,8 +17,8 @@ export const ceilings = { rpm: 4, rph: 12, rpd: 72, tpm: 4000, tpd: 120000 };
 
 // One SQLite ledger per provider/account across runs. Reserve before sending;
 // unknown outcomes keep their entire reservation and require reconciliation.
-export function openLedger(path: string) {
-  const db = new DatabaseSync(path);
+export function openLedger(storage: string) {
+  const db = new DatabaseSync(storage === ':memory:' ? ':memory:' : database(storage, 'usage.sqlite'));
   db.exec(`CREATE TABLE IF NOT EXISTS usage(
     id INTEGER PRIMARY KEY, run TEXT, stage TEXT, at INTEGER, tokens INTEGER,
     state TEXT, requestsLeft INTEGER, tokensLeft INTEGER, tokenLimit INTEGER);

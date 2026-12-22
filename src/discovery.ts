@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { artifact, protectedFile, runDirectory } from './storage.ts';
 import { join, resolve } from 'node:path';
 import * as fc from 'fast-check';
 import { payable } from '../examples/checkout/price.ts';
@@ -12,12 +13,13 @@ export const original = 'tests/checkout.test.ts';
 export const regression = 'tests/regression.test.ts';
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 export function read(path: string) {
+  path = path === source || path === original ? protectedFile(path) : artifact(path);
   const info = lstatSync(path);
   assert.ok(info.isFile() && info.nlink === 1 && info.size <= 8192);
   return readFileSync(path, 'utf8');
 }
 export function save(path: string, text: string) {
-  writeFileSync(path, text, { flag: 'wx', flush: true });
+  writeFileSync(artifact(path), text, { flag: 'wx', flush: true });
 }
 export function snapshot(dir: string, price: string, test: string) {
   mkdirSync(dir);
@@ -30,7 +32,9 @@ export function snapshot(dir: string, price: string, test: string) {
 
 const cents = fc.integer({ min: 0, max: 100_000 });
 export async function explore(seed: number, path?: string, subject = payable): Promise<Finding> {
-  assert.equal(seed, seed | 0);
+  // Strict equality with the old signed conversion also rejected negative zero.
+  assert.ok(Number.isInteger(seed) && !Object.is(seed, -0) && seed >= -2147483648 && seed <= 2147483647,
+    'Invalid signed 32-bit seed');
   const result: Finding[] = [];
   const property = fc.property(cents, cents, (total, discount) => subject(total, discount) >= 0);
   try {
@@ -82,7 +86,7 @@ export async function reproduce(root: string, f: Finding, subject = payable): Pr
     assert.equal(replay.actual, f.actual);
     replays.push(replay.actual);
   }
-  const baseline = join(root, 'baseline');
+  const baseline = join(runDirectory(root), 'baseline');
   const price = read(source);
   snapshot(baseline, price, text);
   runTest(baseline, original);

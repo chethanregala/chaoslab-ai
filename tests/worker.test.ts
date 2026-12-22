@@ -12,12 +12,17 @@ import { runTirion } from '../src/worker.ts';
 // Only the test interceptor can replace the pinned non-executable with Node.
 // The actual Windows supervisor and Job run unmodified.
 if (process.argv[2] === '--stand-in') {
-  assert.equal(process.env.GROQ_API_KEY, undefined);
-  assert.equal(process.env.WORKER_ARGS, undefined);
-  assert.deepEqual(readdirSync(process.cwd()), ['price.ts']);
+  const observed = {
+    hasKey: process.env.GROQ_API_KEY !== undefined,
+    hasArgs: process.env.WORKER_ARGS !== undefined,
+    files: readdirSync(process.cwd()),
+  };
+  if (observed.hasKey || observed.hasArgs || observed.files.length !== 1 || observed.files[0] !== 'price.ts') {
+    throw Error('Unexpected child environment or workspace');
+  }
   const leaf = childProcess.spawn(process.execPath, ['-e', 'setTimeout(()=>{},30000)'], { stdio: 'ignore' });
-  assert.ok(leaf.pid);
-  writeFileSync(`${process.argv[3]}.tmp`, JSON.stringify([process.pid, leaf.pid]));
+  if (!leaf.pid) throw Error('Missing descendant PID');
+  writeFileSync(`${process.argv[3]}.tmp`, JSON.stringify({ ...observed, pids: [process.pid, leaf.pid] }));
   renameSync(`${process.argv[3]}.tmp`, process.argv[3]);
   if (process.argv[4] === 'block') await delay(30_000);
   process.exit(process.argv[4] === 'error' ? 23 : 0);
@@ -108,8 +113,22 @@ for (const mode of ['success', 'error', 'cancel', 'timeout']) {
     } else {
       await run;
     }
-    const pids: number[] = JSON.parse(readFileSync(receipt, 'utf8'));
-    assert.equal(new Set(pids).size, 2);
+    const observed = JSON.parse(readFileSync(receipt, 'utf8'));
+    const validate = ({ hasKey, hasArgs, files, pids }: typeof observed) => {
+      assert.equal(hasKey, false);
+      assert.equal(hasArgs, false);
+      assert.deepEqual(files, ['price.ts']);
+      assert.equal(pids.length, 2);
+      assert.ok(pids.every((pid: number) => Number.isSafeInteger(pid) && pid > 0));
+      assert.equal(new Set(pids).size, 2);
+    };
+    validate(observed);
+    if (mode === 'success') {
+      for (const fault of [{ hasKey: true }, { hasArgs: true }, { files: ['extra'] }, { pids: [1, null] }]) {
+        assert.throws(() => validate({ ...observed, ...fault }), { code: 'ERR_ASSERTION' });
+      }
+    }
+    const pids: number[] = observed.pids;
     for (const pid of pids) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     assert.deepEqual(readdirSync(dirname(cwd)), ['work']);
     assert.deepEqual(readdirSync(cwd), ['price.ts']);

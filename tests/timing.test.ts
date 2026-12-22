@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { agent, createProviderFromModel, DEFAULT_MODEL_FIRST_BYTE_TIMEOUT_MS } from '@future-agi/omega-core';
@@ -33,8 +33,8 @@ function setup(t: TestContext) {
 }
 
 test('durable events survive reopen and concurrent reservations cannot duplicate a send', async () => {
-  mkdirSync('.chaoslab', { recursive: true });
-  const path = join(mkdtempSync('.chaoslab/timing-'), 'usage.sqlite');
+  mkdirSync('.chaoslab/p1', { recursive: true });
+  const path = mkdtempSync(resolve('.chaoslab/p1/test-'));
   const first = openLedger(path);
   const second = openLedger(path);
   const signal = new AbortController().signal;

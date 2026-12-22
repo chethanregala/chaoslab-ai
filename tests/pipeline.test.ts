@@ -70,9 +70,20 @@ test('reject invalid run IDs and stop before dispatch on cancellation', async ()
   assert.deepEqual(result.completed, []);
 });
 
+test('discovery accepts exactly signed 32-bit seeds, excluding negative zero', async () => {
+  for (const seed of [0, 2026, -2147483648, 2147483647]) assert.equal((await explore(seed)).seed, seed);
+  for (const seed of [-0, -2147483649, 2147483648, 0.5, -1.5, NaN, Infinity, -Infinity]) {
+    await assert.rejects(explore(seed), /Invalid signed 32-bit seed/);
+  }
+});
+
 test('seeded shrink, exact replay, reject forged, missing or unstable findings', async () => {
   const finding = await explore(2026);
   assert.ok(finding.shrinks > 0 && finding.actual < 0);
+  assert.deepEqual(finding.input, [0, 1]);
+  assert.equal(finding.actual, -1);
+  assert.equal(finding.expected, 0);
+  assert.equal(finding.path, '7:0:1:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0');
   assert.deepEqual((await explore(finding.seed, finding.path)).input, finding.input);
   await assert.rejects(explore(0, undefined, () => 0));
   await assert.rejects(reproduce(scratch(), { ...finding, path: 'invalid' }));

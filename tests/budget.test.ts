@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { metered, model, openLedger, Paused, reserve } from '../src/budget.ts';
 
@@ -15,8 +15,8 @@ function response(requests = 10, tokens = 5000, limit = 6000) {
 }
 
 test('shared request fence survives restart and blocks concurrent runs', () => {
-  mkdirSync('.chaoslab', { recursive: true });
-  const path = join(mkdtempSync('.chaoslab/usage-'), 'budget.sqlite');
+  mkdirSync('.chaoslab/p1', { recursive: true });
+  const path = mkdtempSync(resolve('.chaoslab/p1/test-'));
   const a = openLedger(path);
   const b = openLedger(path);
   reserve(a, 'first', 'Explorer', 1000, 0);

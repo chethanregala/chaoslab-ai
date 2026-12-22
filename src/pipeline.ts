@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { artifact, database, execution } from './storage.ts';
 import { AgentWorkflowRunner, createOmega, FileOmegaDurableTaskJournalStore, SqliteDurableRunStore,
   tool, type AgentWorkflow } from '@future-agi/omega-core';
 import { dispatch, type Session } from './agents.ts';
@@ -12,7 +13,6 @@ import { verifyReceipt } from './protocol.ts';
 import { runTirion } from './worker.ts';
 import { trustedTirion } from '../scripts/tirion-smoke.ts';
 
-const root = resolve('.chaoslab/p1');
 const graph: AgentWorkflow = {
   id: 'checkout-v1', name: 'Checkout crew',
   nodes: [...stages.map(id => ({ id, kind: 'tool' as const, config: { tool: `stage_${id}`, arguments: {} } })),
@@ -23,7 +23,7 @@ const graph: AgentWorkflow = {
 type Options = { resume?: string; signal?: AbortSignal } & (
   { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; interruptAfter?: Stage } | { mode: 'DEMO_LIVE' }
 );
-const unpack = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+const unpack = (path: string) => JSON.parse(readFileSync(artifact(path), 'utf8'));
 function sealed(path: string, data: unknown) {
   const json = JSON.stringify(data);
   save(path, JSON.stringify({ json, digest: hash(json) }));
@@ -107,10 +107,10 @@ async function execute(dir: string, options: Options, session: Session): Promise
   const runner = new AgentWorkflowRunner({
     runtime: createOmega({ tools: stages.map(stage => tool({ name: `stage_${stage}`, description: stage,
       execute: async () => transition(dir, stage, options, session) })) }).runtime,
-    journal: { store: new FileOmegaDurableTaskJournalStore(join(dir, 'journal.json')), runId: session.run },
+    journal: { store: new FileOmegaDurableTaskJournalStore(artifact(join(dir, 'journal.json'))), runId: session.run },
     onCheckpoint(value) {
       sealed(`${checkpoint}.tmp`, value);
-      renameSync(`${checkpoint}.tmp`, checkpoint);
+      renameSync(artifact(`${checkpoint}.tmp`), artifact(checkpoint));
       if (options.mode === 'SIMULATED' && options.interruptAfter &&
           value.nextNodeIds.includes(graph.edges[stages.indexOf(options.interruptAfter)].target)) {
         throw Error('Simulated interruption');
@@ -136,18 +136,19 @@ export async function pipeline(options: Options) {
     assert.equal(process.platform, 'win32');
     trustedTirion(process.env.CHAOSLAB_TIRION_EXE ?? '', process.env.CHAOSLAB_TIRION_SHA256 ?? '');
   }
-  mkdirSync(root, { recursive: true });
-  assert.equal(realpathSync.native(root), root);
-  if (options.resume !== undefined) assert.match(options.resume, /^run-[A-Za-z0-9]{6}$/);
-  const dir = options.resume ? join(root, options.resume) : mkdtempSync(join(root, 'run-'));
-  assert.equal(realpathSync.native(dir), dir);
+  const dir = execution(options.resume);
+  const status = artifact(join(dir, 'status.json'));
   const run = basename(dir);
   const identity = { run, mode: options.mode, source: hash(read(source)), tests: hash(read(original)), version: graph.id };
   const manifest = join(dir, 'manifest.json');
   if (options.resume) assert.deepEqual(load(manifest), identity);
   else sealed(manifest, identity);
-  const store = await SqliteDurableRunStore.open(join(dir, 'omega.sqlite'));
-  const ledger = openLedger(join(live ? root : dir, 'usage.sqlite'));
+  const storePath = database(dir, 'omega.sqlite');
+  const ledger = openLedger(live ? 'live' : dir);
+  const store = await SqliteDurableRunStore.open(storePath).catch(error => {
+    ledger.close();
+    throw error;
+  });
   const session = { run, dir, mode: options.mode, ledger, store, signal, deadline,
     offline: options.mode === 'SIMULATED' ? options.offline : undefined };
   let verdict: Verdict;
@@ -162,7 +163,8 @@ export async function pipeline(options: Options) {
     ledger.close();
   }
   const report = { run, mode: options.mode, verdict, completed: stages.filter(s => existsSync(join(dir, `${s}.receipt`))) };
-  writeFileSync(join(dir, 'status.json'), JSON.stringify(report), { flush: true });
+  save(`${status}.tmp`, JSON.stringify(report));
+  renameSync(artifact(`${status}.tmp`), artifact(status));
   return report;
 }
 
