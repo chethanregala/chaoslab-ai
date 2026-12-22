@@ -32,7 +32,7 @@ function simulated(name: string): typeof fetch {
 }
 
 export interface Session {
-  mode: Mode; run: string; dir: string; offline?: typeof fetch; ledger: DatabaseSync; store: SqliteDurableRunStore; signal: AbortSignal; deadline: number;
+  simulationEpoch?: number; mode: Mode; run: string; dir: string; offline?: typeof fetch; ledger: DatabaseSync; store: SqliteDurableRunStore; signal: AbortSignal; deadline: number;
 }
 
 export async function dispatch(session: Session, stage: Stage, handoff: string, action: (signal: AbortSignal) => Promise<unknown>) {
@@ -43,7 +43,7 @@ export async function dispatch(session: Session, stage: Stage, handoff: string, 
   assert.ok(key);
   const contract = protocol(ledger, run, session.dir, stage);
   const transport = metered(ledger, run, stage, live ? fetch : session.offline ?? simulated(name), signal,
-    live ? Date.now : () => (stages.indexOf(stage) + 1) * 120_000, live ? session.deadline : undefined, contract.onRequest);
+    live ? Date.now : () => (session.simulationEpoch ?? 0) + (stages.indexOf(stage) + 1) * 120_000, live ? session.deadline : undefined, contract.onRequest);
   let paused = false;
   const provider = createProviderFromModel(spec, { env: {}, apiKey: key, oneKey: false, retry: false,
     fetch: async (url, init) => {

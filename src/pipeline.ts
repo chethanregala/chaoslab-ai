@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { artifact, database, execution, publishStatus } from './storage.ts';
+import { artifact, database, execution, night, publishStatus } from './storage.ts';
 import { AgentWorkflowRunner, createOmega, FileOmegaDurableTaskJournalStore, SqliteDurableRunStore,
   tool, type AgentWorkflow } from '@future-agi/omega-core';
 import { dispatch, type Session } from './agents.ts';
@@ -20,8 +20,10 @@ const graph: AgentWorkflow = {
   edges: stages.map((id, index) => ({ id: `after_${id}`, source: id, target: stages[index + 1] ?? 'done' })),
 };
 
-type Options = { resume?: string; signal?: AbortSignal } & (
-  { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; interruptAfter?: Stage; testLedgerDir?: string } | { mode: 'DEMO_LIVE' }
+type Options = { resume?: string; signal?: AbortSignal; schedule?: {
+  id: string; job: number; bind: (run: string) => void; repairIntent: () => void;
+} } & (
+  { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; afterRepairCheckpoint?: () => void; interruptAfter?: Stage; testLedgerDir?: string } | { mode: 'DEMO_LIVE' }
 );
 const unpack = (path: string) => JSON.parse(readFileSync(artifact(path), 'utf8'));
 function sealed(path: string, data: unknown) {
@@ -33,7 +35,7 @@ function load(path: string) {
   assert.equal(hash(json), digest, 'Invalid evidence');
   return JSON.parse(json);
 }
-function previous<K extends Stage>(dir: string, stage: K): Evidence[K] {
+export function previous<K extends Stage>(dir: string, stage: K): Evidence[K] {
   return load(join(dir, `${stage}.json`));
 }
 
@@ -41,9 +43,10 @@ async function perform(dir: string, stage: Stage, options: Options, signal: Abor
   switch (stage) {
     case 'Explorer': return explore(2026);
     case 'Reproduction': return reproduce(dir, previous(dir, 'Explorer'));
-    case 'Repair': return options.mode === 'SIMULATED'
-      ? repair(dir, previous(dir, 'Reproduction'), options.worker, 'offline fixture', signal)
-      : repair(dir, previous(dir, 'Reproduction'), runTirion, 'Tirion', signal);
+    case 'Repair': return repair(dir, previous(dir, 'Reproduction'), async (cwd, active) => {
+      options.schedule?.repairIntent();
+      await (options.mode === 'SIMULATED' ? options.worker : runTirion)(cwd, active);
+    }, options.mode === 'SIMULATED' ? 'offline fixture' : 'Tirion', signal);
     case 'Guardian': return guard(dir, previous(dir, 'Reproduction'), previous(dir, 'Repair'));
   }
 }
@@ -111,13 +114,14 @@ async function execute(dir: string, options: Options, session: Session): Promise
     onCheckpoint(value) {
       sealed(`${checkpoint}.tmp`, value);
       renameSync(artifact(`${checkpoint}.tmp`), artifact(checkpoint));
+      if (options.mode === 'SIMULATED' && value.nextNodeIds.includes('Guardian')) options.afterRepairCheckpoint?.();
       if (options.mode === 'SIMULATED' && options.interruptAfter &&
           value.nextNodeIds.includes(graph.edges[stages.indexOf(options.interruptAfter)].target)) {
         throw Error('Simulated interruption');
       }
     },
   });
-  const input = { input: session.run };
+  const input = { input: session.run, signal: session.signal };
   const result = existsSync(checkpoint)
     ? await runner.resume(graph, input, { checkpoint: load(checkpoint) }) : await runner.run(graph, input);
   assert.equal(result.status, 'succeeded');
@@ -136,22 +140,26 @@ export async function pipeline(options: Options) {
     assert.equal(process.platform, 'win32');
     trustedTirion(process.env.CHAOSLAB_TIRION_EXE ?? '', process.env.CHAOSLAB_TIRION_SHA256 ?? '');
   }
-  const dir = execution(options.resume);
+  const schedule = options.schedule;
+  const dir = execution(options.resume, schedule?.id);
   artifact(join(dir, 'status.json'));
   const run = basename(dir);
-  const identity = { run, mode: options.mode, source: hash(read(source)), tests: hash(read(original)), version: graph.id };
+  const identity = { ...(schedule && { schedule: schedule.id, job: schedule.job }), run, mode: options.mode, source: hash(read(source)), tests: hash(read(original)), version: graph.id };
   const manifest = join(dir, 'manifest.json');
   if (options.resume) assert.deepEqual(load(manifest), identity);
   else sealed(manifest, identity);
+  schedule?.bind(run);
   const storePath = database(dir, 'omega.sqlite');
   const fixture = options.mode === 'SIMULATED' ? options.testLedgerDir : undefined;
   if (fixture !== undefined) assert.match(basename(fixture), /^test-[A-Za-z0-9]{6}$/);
-  const ledger = openLedger(live ? 'live' : fixture ?? dir);
+  const simulated = schedule ? night(schedule.id) : fixture ?? dir;
+  const ledger = openLedger(live ? 'live' : simulated);
   const store = await SqliteDurableRunStore.open(storePath).catch(error => {
     ledger.close();
     throw error;
   });
   const session = { run, dir, mode: options.mode, ledger, store, signal, deadline,
+    simulationEpoch: schedule && schedule.job * 4_500_000,
     offline: options.mode === 'SIMULATED' ? options.offline : undefined };
   let verdict: Verdict;
   try {

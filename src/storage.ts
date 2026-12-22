@@ -25,9 +25,36 @@ function runtimeRoot(create = false) {
   return runtime;
 }
 
-export function execution(resume?: string) {
+const nights = join(privateDir, 'p2');
+export function night(id?: string) {
+  if (id !== undefined) assert.match(id, /^night-[A-Za-z0-9]{6}$/);
+  for (const path of [privateDir, nights]) {
+    if (id === undefined) mkdirSync(path, { recursive: true });
+    directory(path);
+  }
+  if (id === undefined) return directory(mkdtempSync(join(nights, 'night-')));
+  assert.ok(readdirSync(nights).includes(id));
+  return directory(join(nights, id));
+}
+
+export function nightFile(id: string, name: string) {
+  const root = night(id);
+  assert.match(name, /^(?:state\.json|status\.json|morning-report\.(?:json|md)|draft-[a-f0-9]{32}|(?:owner|live|usage)\.sqlite)$/);
+  const path = join(name === 'live.sqlite' ? nights : root, name);
+  if (name.endsWith('.sqlite')) for (const suffix of ['-wal', '-shm', '-journal']) checkedFile(path + suffix);
+  return checkedFile(path);
+}
+
+export function publishNight(id: string, name: string, text: string) {
+  assert.match(name, /^(?:state\.json|status\.json|morning-report\.(?:json|md))$/);
+  const draft = `draft-${randomBytes(16).toString('hex')}`;
+  fs.writeFileSync(nightFile(id, draft), text, { flag: 'wx', flush: true });
+  fs.renameSync(nightFile(id, draft), nightFile(id, name));
+}
+
+export function execution(resume?: string, schedule?: string) {
   if (resume !== undefined) assert.match(resume, runId);
-  const root = runtimeRoot(resume === undefined);
+  const root = schedule === undefined ? runtimeRoot(resume === undefined) : night(schedule);
   if (resume === undefined) return directory(mkdtempSync(join(root, 'run-')));
   // Select an existing entry by exact identity, including case on Windows.
   const entry = readdirSync(root).find(name => name === resume);
@@ -42,6 +69,8 @@ function checkedFile(path: string) {
 }
 
 export function runDirectory(dir: string) {
+  const [id, run] = relative(nights, dir).split(sep);
+  if (runId.test(run) && dir === join(nights, id, run)) return directory(join(night(id), run));
   const name = relative(runtime, dir);
   assert.ok((runId.test(name) || /^test-[A-Za-z0-9]{6}$/.test(name)) && dir === join(runtime, name), 'Invalid storage');
   return directory(join(runtimeRoot(), name));
@@ -49,6 +78,8 @@ export function runDirectory(dir: string) {
 
 export function database(dir: string, name: 'omega.sqlite' | 'usage.sqlite') {
   assert.ok(name === 'omega.sqlite' || name === 'usage.sqlite');
+  const id = relative(nights, dir);
+  if (name === 'usage.sqlite' && /^night-[A-Za-z0-9]{6}$/.test(id) && dir === join(nights, id)) return nightFile(id, name);
   const parent = dir === 'live' && name === 'usage.sqlite' ? runtimeRoot() : runDirectory(dir);
   const path = join(parent, name);
   for (const suffix of ['-wal', '-shm', '-journal']) checkedFile(path + suffix);
@@ -63,10 +94,12 @@ const artifacts = new Set([
 const snapshotFile = /^(?:baseline|verify-[A-Za-z0-9]{6}\/snapshot)\/(?:examples\/checkout\/price|tests\/(?:checkout|regression)\.test)\.ts$/;
 
 export function artifact(path: string) {
-  const [id, ...parts] = relative(runtime, path).split(sep);
+  const [schedule] = relative(nights, path).split(sep);
+  const root = schedule.startsWith('night-') ? night(schedule) : runtime;
+  const [id, ...parts] = relative(root, path).split(sep);
   const name = parts.join('/');
   assert.ok(artifacts.has(name) || snapshotFile.test(name) || /^status\.[a-f0-9]{32}\.tmp$/.test(name), 'Unknown artifact');
-  let parent = runDirectory(join(runtime, id));
+  let parent = runDirectory(join(root, id));
   assert.equal(path, join(parent, ...parts));
   for (const part of parts.slice(0, -1)) parent = directory(join(parent, part));
   return checkedFile(join(parent, parts.at(-1)!));
