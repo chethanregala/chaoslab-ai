@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { artifact, database, execution } from './storage.ts';
+import { artifact, database, execution, publishStatus } from './storage.ts';
 import { AgentWorkflowRunner, createOmega, FileOmegaDurableTaskJournalStore, SqliteDurableRunStore,
   tool, type AgentWorkflow } from '@future-agi/omega-core';
 import { dispatch, type Session } from './agents.ts';
@@ -21,7 +21,7 @@ const graph: AgentWorkflow = {
 };
 
 type Options = { resume?: string; signal?: AbortSignal } & (
-  { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; interruptAfter?: Stage } | { mode: 'DEMO_LIVE' }
+  { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; interruptAfter?: Stage; testLedgerDir?: string } | { mode: 'DEMO_LIVE' }
 );
 const unpack = (path: string) => JSON.parse(readFileSync(artifact(path), 'utf8'));
 function sealed(path: string, data: unknown) {
@@ -137,14 +137,16 @@ export async function pipeline(options: Options) {
     trustedTirion(process.env.CHAOSLAB_TIRION_EXE ?? '', process.env.CHAOSLAB_TIRION_SHA256 ?? '');
   }
   const dir = execution(options.resume);
-  const status = artifact(join(dir, 'status.json'));
+  artifact(join(dir, 'status.json'));
   const run = basename(dir);
   const identity = { run, mode: options.mode, source: hash(read(source)), tests: hash(read(original)), version: graph.id };
   const manifest = join(dir, 'manifest.json');
   if (options.resume) assert.deepEqual(load(manifest), identity);
   else sealed(manifest, identity);
   const storePath = database(dir, 'omega.sqlite');
-  const ledger = openLedger(live ? 'live' : dir);
+  const fixture = options.mode === 'SIMULATED' ? options.testLedgerDir : undefined;
+  if (fixture !== undefined) assert.match(basename(fixture), /^test-[A-Za-z0-9]{6}$/);
+  const ledger = openLedger(live ? 'live' : fixture ?? dir);
   const store = await SqliteDurableRunStore.open(storePath).catch(error => {
     ledger.close();
     throw error;
@@ -156,15 +158,14 @@ export async function pipeline(options: Options) {
     session.signal.throwIfAborted();
     verdict = await execute(dir, options, session);
   } catch {
-    verdict = existsSync(join(dir, 'paused')) || ledger.prepare("SELECT 1 FROM usage WHERE state!='ok'").get() || session.signal.aborted
+    verdict = existsSync(join(dir, 'paused')) || ledger.prepare("SELECT 1 FROM effective_usage WHERE state NOT IN ('ok','settled')").get() || session.signal.aborted
       ? 'BLOCKED' : 'NEEDS_REVIEW';
   } finally {
     store.close();
     ledger.close();
   }
   const report = { run, mode: options.mode, verdict, completed: stages.filter(s => existsSync(join(dir, `${s}.receipt`))) };
-  save(`${status}.tmp`, JSON.stringify(report));
-  renameSync(artifact(`${status}.tmp`), artifact(status));
+  publishStatus(dir, report);
   return report;
 }
 

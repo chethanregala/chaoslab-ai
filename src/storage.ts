@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { stages } from './contracts.ts';
@@ -54,7 +56,7 @@ export function database(dir: string, name: 'omega.sqlite' | 'usage.sqlite') {
 }
 
 const artifacts = new Set([
-  'manifest.json', 'status.json', 'status.json.tmp', 'checkpoint.json', 'checkpoint.json.tmp',
+  'manifest.json', 'status.json', 'checkpoint.json', 'checkpoint.json.tmp',
   'journal.json', 'paused', 'complete', 'candidate.patch', 'isolation/checkout/price.ts',
   ...stages.flatMap(stage => ['intent', 'receipt', 'json', 'tool.json'].map(ext => `${stage}.${ext}`)),
 ]);
@@ -63,11 +65,20 @@ const snapshotFile = /^(?:baseline|verify-[A-Za-z0-9]{6}\/snapshot)\/(?:examples
 export function artifact(path: string) {
   const [id, ...parts] = relative(runtime, path).split(sep);
   const name = parts.join('/');
-  assert.ok(artifacts.has(name) || snapshotFile.test(name), 'Unknown artifact');
+  assert.ok(artifacts.has(name) || snapshotFile.test(name) || /^status\.[a-f0-9]{32}\.tmp$/.test(name), 'Unknown artifact');
   let parent = runDirectory(join(runtime, id));
   assert.equal(path, join(parent, ...parts));
   for (const part of parts.slice(0, -1)) parent = directory(join(parent, part));
   return checkedFile(join(parent, parts.at(-1)!));
+}
+
+// Never reuse, delete or promote an abandoned draft. Only this writer's
+// exclusive, flushed file can replace the checked authoritative status.
+export function publishStatus(dir: string, report: object) {
+  const final = artifact(join(dir, 'status.json'));
+  const tmp = artifact(join(dir, `status.${randomBytes(16).toString('hex')}.tmp`));
+  fs.writeFileSync(tmp, JSON.stringify(report), { flag: 'wx', flush: true });
+  fs.renameSync(artifact(tmp), artifact(final));
 }
 
 export function protectedFile(name: 'examples/checkout/price.ts' | 'tests/checkout.test.ts') {

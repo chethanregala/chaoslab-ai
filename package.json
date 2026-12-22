@@ -9,8 +9,9 @@
   },
   "scripts": {
     "pipeline": "node src/pipeline.ts",
+    "reconcile": "node src/reconcile.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-test-coverage --test-coverage-exclude=.chaoslab/** --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info scripts/omega-smoke.ts scripts/groq-smoke.ts tests/p0.test.ts tests/checkout.test.ts tests/worker.test.ts tests/pipeline.test.ts tests/budget.test.ts tests/timing.test.ts tests/protocol.test.ts tests/security.test.ts",
+    "test": "node --test --experimental-test-coverage --test-coverage-exclude=.chaoslab/** --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info scripts/omega-smoke.ts scripts/groq-smoke.ts tests/p0.test.ts tests/checkout.test.ts tests/worker.test.ts tests/pipeline.test.ts tests/budget.test.ts tests/timing.test.ts tests/protocol.test.ts tests/security.test.ts tests/diagnostics.test.ts tests/recovery.test.ts",
     "smoke:omega": "node scripts/omega-smoke.ts",
     "smoke:tirion": "node scripts/tirion-smoke.ts"
   },

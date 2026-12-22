@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import timers from 'node:timers/promises';
+import { Observation, transportReason } from './diagnostics.ts';
 import { database } from './storage.ts';
 
 export const model = 'openai/gpt-oss-20b';
@@ -30,6 +31,18 @@ export function openLedger(storage: string) {
       id INTEGER PRIMARY KEY, run TEXT, stage TEXT, request TEXT, at INTEGER, turn INTEGER, event TEXT,
       finish TEXT, calls INTEGER, tool TEXT, argumentsValid INTEGER, prompt INTEGER, completion INTEGER,
       reasoning INTEGER, allowance INTEGER, receipt INTEGER, reason TEXT, dispatched INTEGER);
+    CREATE TABLE IF NOT EXISTS provider_failures(
+      request TEXT PRIMARY KEY, usageId INTEGER UNIQUE, turn INTEGER NOT NULL, status INTEGER,
+      providerIdHash TEXT, providerCode TEXT, actual INTEGER, quotaValid INTEGER, disposition TEXT);
+    CREATE TABLE IF NOT EXISTS settlements(
+      usageId INTEGER PRIMARY KEY REFERENCES usage(id), request TEXT UNIQUE NOT NULL, decidedAt INTEGER NOT NULL,
+      disposition TEXT NOT NULL, evidenceHash TEXT NOT NULL, actual INTEGER, verifiedBound INTEGER);
+    CREATE VIEW IF NOT EXISTS effective_usage AS
+      SELECT u.id,u.run,u.stage,u.at,COALESCE(s.actual,u.tokens) AS tokens,
+        CASE WHEN s.usageId IS NULL THEN u.state ELSE 'settled' END AS state,
+        u.requestsLeft,u.tokensLeft,u.tokenLimit
+      FROM usage u LEFT JOIN settlements s ON u.id=s.usageId AND u.state='paused'
+      WHERE u.state!='unsent' AND (s.disposition IS NULL OR s.disposition!='provider-unused');
     CREATE UNIQUE INDEX IF NOT EXISTS one_request ON usage(state) WHERE state='sending'`);
   return db;
 }
@@ -40,7 +53,8 @@ type Wait = { ms: number; reason: 'rpm' | 'tpm' | 'provider-tokens' };
 
 // Entries are newest first. Drop only the oldest rows required to fit this reservation.
 function minuteWait(recent: Record<string, unknown>[], upper: number, now: number): Wait | undefined {
-  if (Number(recent[0]?.tokensLeft) < upper) return { ms: Number(recent[0].at) + minute - now, reason: 'provider-tokens' };
+  const latest = recent.find(row => row.tokensLeft != null);
+  if (latest && Number(latest.tokensLeft) < upper) return { ms: Number(latest.at) + minute - now, reason: 'provider-tokens' };
   let tokens = upper;
   for (const [index, row] of recent.entries()) {
     tokens += Number(row.tokens);
@@ -53,15 +67,16 @@ function minuteWait(recent: Record<string, unknown>[], upper: number, now: numbe
 function claim(db: DatabaseSync, run: string, stage: string, upper: number, now: number, reserved?: () => void) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    const rows = db.prepare('SELECT * FROM usage WHERE at > ? OR state != ? ORDER BY id DESC').all(now - day, 'ok');
+    const rows = db.prepare("SELECT * FROM effective_usage WHERE at > ? OR state NOT IN ('ok','settled') ORDER BY id DESC").all(now - day);
+    const latest = rows.find(row => row.requestsLeft != null);
     const recent = rows.filter(r => Number(r.at) > now - minute);
     const total = (entries: typeof rows) => entries.reduce((sum, r) => sum + Number(r.tokens), upper);
-    if (rows.some(r => r.state !== 'ok' || Number(r.at) > now)) throw new Paused('Request pending or quota unknown');
-    if (rows.length >= ceilings.rpd || total(rows) > ceilings.tpd || rows[0]?.requestsLeft === 0 ||
+    if (rows.some(r => (r.state !== 'ok' && r.state !== 'settled') || Number(r.at) > now)) throw new Paused('Request pending or quota unknown');
+    if (rows.length >= ceilings.rpd || total(rows) > ceilings.tpd || latest?.requestsLeft === 0 ||
         rows.filter(r => Number(r.at) > now - 60 * minute).length >= ceilings.rph) {
       throw new Paused('Hourly or daily budget reached');
     }
-    if (upper > ceilings.tpm || upper > Number(rows[0]?.tokenLimit)) throw new Paused('Oversized request');
+    if (upper > ceilings.tpm || upper > Number(latest?.tokenLimit)) throw new Paused('Oversized request');
     const wait = minuteWait(recent, upper, now);
     if (wait) {
       db.exec('COMMIT');
@@ -83,34 +98,14 @@ export function reserve(db: DatabaseSync, run: string, stage: string, upper: num
   return typeof result === 'object' ? null : result;
 }
 
-function quota(response: Response, name: string) {
-  const raw = response.headers.get(`x-ratelimit-${name}`);
-  if (!raw || !/^\d+$/.test(raw)) throw new Paused('Unknown quota');
-  return Number(raw);
-}
-
 type Event = 'BUDGET_WAIT_STARTED' | 'BUDGET_WAIT_COMPLETED' | 'BUDGET_WAIT_CANCELLED' |
   'REQUEST_RESERVED' | 'REQUEST_DISPATCHED' | 'REQUEST_COMPLETED' | 'PROVIDER_TIMEOUT' | 'REQUEST_STOPPED';
-
-function account(response: Response, data: { model: string; usage: { prompt_tokens: number; completion_tokens: number } }) {
-  const { prompt_tokens: input, completion_tokens: output } = data.usage;
-  assert.ok(data.model === model && [input, output].every(n => Number.isSafeInteger(n) && n >= 0));
-  const details = data.usage as { completion_tokens_details?: { reasoning_tokens?: number }; total_tokens?: number };
-  const reasoning = details.completion_tokens_details?.reasoning_tokens;
-  assert.ok(reasoning === undefined || (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output));
-  assert.ok(details.total_tokens === undefined || details.total_tokens === input + output);
-  const requests = quota(response, 'remaining-requests');
-  const tokens = quota(response, 'remaining-tokens');
-  const limit = quota(response, 'limit-tokens');
-  assert.ok(requests <= quota(response, 'limit-requests') && tokens <= limit);
-  return { charged: input + output, requests, tokens, limit };
-}
 
 function stopReason(signal: AbortSignal, overall: AbortSignal, expired: boolean) {
   if (expired || overall.reason?.name === 'TimeoutError') return 'deadline';
   if (signal.reason?.code === 'MODEL_STREAM_STALLED') return 'first-byte';
   if (signal.reason?.name === 'TimeoutError') return 'timeout';
-  return signal.aborted ? 'cancelled' : 'unavailable';
+  return signal.aborted ? 'cancelled' : null;
 }
 
 export function metered(db: DatabaseSync, run: string, stage: string, send: typeof fetch, signal: AbortSignal,
@@ -124,14 +119,15 @@ export function metered(db: DatabaseSync, run: string, stage: string, send: type
     const body = JSON.parse(init.body);
     assert.ok(body.model === model && !body.stream && !body.models);
     const payload = JSON.stringify({ ...body, max_tokens: completionAllowance });
-    // UTF-8 bytes plus chat/template overhead and the completion allowance.
+    // Admission estimate only: the provider's chat template is not locally bounded.
     const upper = Buffer.byteLength(payload) + 256 + completionAllowance;
     const request = randomUUID();
     onRequest?.(request);
     let dispatched = false;
     let waiting: Wait | undefined;
     let active = caller;
-    let charged = upper;
+    const observation = new Observation();
+    const turn = attempts;
     let id: number | bigint | undefined;
     // Only closed labels and numeric metadata cross this boundary, never exception text or payloads.
     function event(name: Event, reason: string | null = null, actual: number | null = null) {
@@ -169,29 +165,49 @@ export function metered(db: DatabaseSync, run: string, stage: string, send: type
       end = Math.min(end, now + networkMs);
       active = AbortSignal.any([caller, AbortSignal.timeout(Math.max(0, end - now))]);
       check();
-      const pending = send(endpoint, { ...init, body: payload, redirect: 'error', signal: active });
       dispatched = true;
+      observation.reason = 'transport';
+      // Record the dispatch boundary even if the transport throws synchronously.
       event('REQUEST_DISPATCHED');
-      const response = await pending;
+      const response = await send(endpoint, { ...init, body: payload, redirect: 'error', signal: active });
+      const usage = await observation.inspect(response, model);
       check();
-      if (!response.ok) throw new Paused('Provider declined');
-      const data = await response.clone().json();
-      check();
-      const usage = account(response, data);
-      charged = usage.charged;
+      const charged = usage.charged;
+      observation.reason = 'reservation-exceeded';
       assert.ok(charged <= upper);
-      db.prepare('UPDATE usage SET at=?, tokens=?, requestsLeft=?, tokensLeft=?, tokenLimit=?, state=? WHERE id=?')
-        .run(clock(), charged, usage.requests, usage.tokens, usage.limit, 'ok', id);
-      event('REQUEST_COMPLETED', null, charged);
-      return response;
-    } catch {
-      const reason = stopReason(active, signal, clock() + (waiting?.ms ?? 0) >= end && !active.aborted);
-      if (id !== undefined) {
-        db.prepare('UPDATE usage SET tokens=?, state=? WHERE id=?').run(charged, 'paused', id);
+      observation.reason = 'accounting';
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('UPDATE usage SET at=?, tokens=?, requestsLeft=?, tokensLeft=?, tokenLimit=?, state=? WHERE id=?')
+          .run(clock(), charged, usage.requests, usage.tokens, usage.limit, 'ok', id);
+        event('REQUEST_COMPLETED', null, charged);
+        db.exec('COMMIT');
+      } catch (failure) {
+        db.exec('ROLLBACK');
+        throw failure;
       }
-      if (waiting) event('BUDGET_WAIT_CANCELLED', reason);
-      else if (dispatched && ['first-byte', 'timeout', 'deadline'].includes(reason)) event('PROVIDER_TIMEOUT', reason);
-      else event('REQUEST_STOPPED', reason);
+      return response;
+    } catch (error) {
+      const reason = stopReason(active, signal, clock() + (waiting?.ms ?? 0) >= end && !active.aborted) ??
+        (observation.reason === 'transport' ? transportReason(error) : observation.reason);
+      const { status, providerIdHash, providerCode, actual, quotaValid } = observation;
+      const disposition = !dispatched ? 'unsent' : actual === null ? 'unknown' : 'measured';
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (id !== undefined) {
+          db.prepare("UPDATE usage SET tokens=?,state=? WHERE id=? AND state='sending'")
+            .run(actual ?? upper, dispatched ? 'paused' : 'unsent', id);
+        }
+        db.prepare('INSERT INTO provider_failures VALUES(?,?,?,?,?,?,?,?,?)').run(request, id ?? null,
+          turn, status, providerIdHash, providerCode, actual, actual === null ? null : Number(quotaValid), disposition);
+        if (waiting) event('BUDGET_WAIT_CANCELLED', reason);
+        else if (dispatched && ['first-byte', 'timeout', 'deadline', 'network-timeout'].includes(reason)) event('PROVIDER_TIMEOUT', reason);
+        else event('REQUEST_STOPPED', reason, actual);
+        db.exec('COMMIT');
+      } catch (failure) {
+        db.exec('ROLLBACK');
+        throw failure;
+      }
       throw new Paused('Provider paused; verify availability before resuming');
     }
   };
