@@ -1,72 +1,266 @@
 # ChaosLab AI
 
-*While you sleep, your software gets stronger.*
+**Your autonomous overnight software reliability team.**
 
-P1 connects four Omega agents in a local demonstration. **`examples/checkout/price.ts` intentionally omits the excessive-discount boundary.** It is not a production vulnerability. For nonnegative integer totals and discounts (0–100,000 cents), payable must never be negative. The tracked sample stays defective; the candidate stays private for review.
+*Discover. Reproduce. Repair. Verify. While you sleep.*
 
-**Local qualification (December 21, 2026):** One genuine four-agent run completed in 86.780 seconds with eight Groq requests (2,876 tokens) and one restricted Tirion repair. Guardian verified the protected regression and 600 property cases across three seeds, returning `LOCAL_PASS`. This is not a remote SonarQube result. The isolated checkout, restricted tools and process supervision are safeguards, not a proven hostile-code sandbox. Durable checkpoints support recovery; the P2 scheduler below is separate from that evidence. A dashboard and genuine six-hour qualification remain future work.
+[![CI](https://github.com/chethanregala/chaoslab-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chethanregala/chaoslab-ai/actions/runs/51306750489)
+[![SonarQube Cloud](https://sonarcloud.io/api/project_badges/measure?project=chethanregala_chaoslab-ai&metric=alert_status)](https://sonarcloud.io/project/overview?id=chethanregala_chaoslab-ai)
+[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
 
-## Offline checks (Node.js 24)
+ChaosLab AI is an evidence-driven autonomous software reliability engineering pipeline — **not** a generic chatbot and **not** an unrestricted self-healing production platform. It orchestrates four specialized agents through durable execution checkpoints to discover edge-case defects with property-based testing, reproduce them deterministically, delegate minimal isolated repairs to a restricted coding worker, and independently verify the candidate patch before preserving auditable evidence and a morning report.
 
-```sh
-npm ci --ignore-scripts --strict-peer-deps --no-audit --no-fund
-npm run typecheck
-npm test
+> **Qualification status (December 23, 2026):** The integrated `main` revision ([`5589863a`](https://github.com/chethanregala/chaoslab-ai/commit/5589863a02ee85ac3ca33a51b60d9a76d9d10814)) passes `148/148` offline/simulated tests on Windows CI and a passing SonarQube Cloud quality gate (`A / A / A`, `0` bugs, `0` vulnerabilities, `0` security hotspots, `0` code smells, `83.5%` overall coverage). **P1.17 has not yet completed standalone genuine execution, and the six-consecutive-hour genuine unattended qualification remains outstanding.**
+
+---
+
+## The Problem
+
+Engineering teams routinely lose hours — or ship silent regressions — to boundary defects that slip past conventional unit tests:
+
+- Happy-path tests rarely catch unexpected combinations like excessive discounts, empty edge inputs, or integer boundary crossings.
+- When an overnight failure occurs, developers wake up to vague logs instead of a minimized counterexample, deterministic replay, and verified candidate fix.
+- Asking an LLM to freely edit a repository and "self-approve" its own patch mixes probabilistic text generation with correctness authority.
+
+## The Solution — Four-Agent Reliability Pipeline
+
+ChaosLab AI separates **probabilistic AI decisions** from **deterministic application execution and verification**:
+
+1. **Explorer** — Authorizes bounded property-based testing (`fast-check`, up to 200 cases before shrinking) to uncover boundary violations.
+2. **Reproduction** — Authorizes deterministic 3× replay of the minimized counterexample and generates a protected regression test that must fail against the original defective source.
+3. **Repair** — Authorizes exactly one minimal repair session delegated to a pinned, restricted local **Tirion** worker inside an isolated checkout with no access to protected test suites, bounded by a Windows Job Object (120 s limit).
+4. **Guardian** — Independently compiles a fresh snapshot, verifies patch scope and protected-file hashes, runs existing conventional tests, runs the protected regression, and checks **600 property cases across 3 seeds**. Only Guardian can issue `LOCAL_PASS` — verifying bounded candidate repairs rather than guaranteeing defect-free software.
+
+AI claims are never confused with verified correctness. Model `DECLINE` outcomes, malformed JSON, duplicate keys, missing receipts, or ambiguous worker intents stop execution cleanly rather than fabricating authorization.
+
+---
+
+## Practical Demonstrated Example: Checkout Discount Boundary
+
+The tracked fixture [`examples/checkout/price.ts`](examples/checkout/price.ts) **intentionally omits the excessive-discount boundary** (it is a controlled demonstration fixture, not a production vulnerability). For nonnegative integer totals and discounts (`0–100,000` cents), the payable amount must never be negative.
+
+- **Tracked fixture state:** Intentionally stays defective (`total - discount`).
+- **Discovered counterexample (genuine historical runs):** `[0, 1]` (expected `0`, observed `-1`).
+- **Reproduction:** Replays `[-1, -1, -1]` across 3 deterministic runs and seals a protected regression test that fails red on baseline.
+- **Candidate repair:** Delegated privately inside `.chaoslab/`; the tracked source file is never overwritten automatically.
+- **Guardian verdict:** Verifies protected files, patch scope, TypeScript compilation, conventional tests, protected regression, and `600` property cases (`seeds: 2026, 9339, 21824`).
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+  subgraph CTRL["Deterministic Control Plane & Storage"]
+    SCHED["P2 Autonomous Scheduler\n(6h window · 6 slots @ 65 min · owner lock)"]
+    LEDGER[("SQLite Usage Ledger\n.chaoslab/p1/usage.sqlite\n(rolling 1m/1h/24h fences)")]
+    STORE[("Sealed Evidence Store\nmanifests · intents · SHA-256 receipts\npatches · morning reports")]
+  end
+
+  subgraph AI["Probabilistic AI Layer (Omega Core 1.8.0 + Groq openai/gpt-oss-20b)"]
+    DEC["Structured JSON Decision\n(no native tool args · DECLINE preserved)"]
+    ACK["Exact Acknowledgement\n(distinct durable execution identity)"]
+  end
+
+  subgraph PIPE["Bounded Capability Pipeline (checkout-v2)"]
+    E["1. Explorer\nfast-check discovery\n(≤200 cases + shrink)"]
+    R["2. Reproduction\n3× deterministic replay\n+ protected regression"]
+    P["3. Repair\nPinned Tirion CLI worker\nisolated workspace · Win Job ≤120s"]
+    G["4. Guardian\nIndependent verify\ntsc + tests + 600 cases"]
+  end
+
+  subgraph OBS["Read-Only Observability"]
+    DASH["DOT MATRIX Dashboard (P3.1)\n127.0.0.1:4173 · GET/HEAD + SSE\n7 views · CSP · zero external assets"]
+    RPT["Morning Report\nmorning-report.md / .json"]
+  end
+
+  SCHED -->|"admit slot (≥15m left)"| LEDGER
+  SCHED --> E
+  E -->|"sealed handoff"| R
+  R -->|"sealed handoff"| P
+  P -->|"candidate.patch"| G
+  G -.->|"next slot (scheduler-gated only)"| SCHED
+
+  AI <-->|"durable decision / ack\nper stage (8 req/pipeline)"| PIPE
+  AI -->|"account tokens & headers"| LEDGER
+  PIPE -->|"intents, hashes, receipts"| STORE
+  SCHED -->|"state & transition snapshot"| RPT
+  RPT --> STORE
+  STORE -->|"read-only artifacts"| DASH
+  LEDGER -->|"query_only=ON (DELETE mode)"| DASH
 ```
 
-On Windows PowerShell use `npm.cmd`. No model account or `.env` is required. The tests exercise real Omega SQLite persistence and checkpoint recovery, with a **simulated** Groq transport and deterministic tool receipt. Node generates `lcov.info` for scripts, `src` and the checkout sample; private generated snapshots are not application source. The P1 tests use a simulated model and fixture worker, not live qualification. Windows CI exercises process cleanup without a Tirion install. The optional `npm.cmd run smoke:tirion` also checks the CLI version, not a live repair. Set `CHAOSLAB_TIRION_EXE` to the canonical absolute path of a trusted local `tirion.exe` and `CHAOSLAB_TIRION_SHA256` to its independently verified SHA-256 digest. No PATH lookup is used.
+*AI inference (`Omega Core` + `Groq`) produces bounded structured authorizations and acknowledgements. Application code exclusively controls filesystem scope, executable identity, worker isolation, resource accounting, durable checkpoints, and final `Guardian` correctness verdicts.*
 
-## P2 — local overnight scheduler
+---
 
+## Sponsor & Core Technology Integration
+
+| Technology | Role in ChaosLab AI |
+| --- | --- |
+| **Future AGI Omega Core `1.8.0`** | Durable agent orchestration with SQLite-persisted run identities, strict structured decision/acknowledgement protocol (`checkout-v2`), and checkpoint recovery. |
+| **Groq (`openai/gpt-oss-20b`)** | Specialist authorization and acknowledgement inference under strict local rolling rate/token fences (no paid fallback, no automatic retries). |
+| **SonarSource Tirion (headless CLI)** | Sonar's coding agent invoked as a restricted runtime repair worker only inside an isolated checkout with pinned executable path (`CHAOSLAB_TIRION_EXE`), SHA-256 digest verification (`CHAOSLAB_TIRION_SHA256`), and Windows Job Object lifecycle bounds (`120 s`). |
+| **SonarQube Cloud** | Automated remote PR and `main` quality gate scanning via GitHub Actions with `lcov.info` import (`A / A / A` ratings, `0` bugs, `0` vulnerabilities, `0` hotspots, `0` code smells on `main` `5589863a`). |
+| **Node.js `24` + TypeScript `7.1.2` + `fast-check` `5.0.1`** | Native test runner, built-in `node:sqlite`, deterministic property-based testing, and zero-dependency HTTP/SSE monitoring dashboard. |
+
+---
+
+## Verified Achievements vs. Pending Qualification
+
+Genuine executions, offline verification, and simulated tests are kept strictly distinct:
+
+### 1. Remote `main` Quality Verification (Commit [`5589863a`](https://github.com/chethanregala/chaoslab-ai/commit/5589863a02ee85ac3ca33a51b60d9a76d9d10814))
+- **GitHub Actions (`windows-latest`):** [Run `51306750489`](https://github.com/chethanregala/chaoslab-ai/actions/runs/51306750489) — **`SUCCESS`** (merged PR [#3](https://github.com/chethanregala/chaoslab-ai/pull/3); PR [#2](https://github.com/chethanregala/chaoslab-ai/pull/2) recognized as merged through ancestry).
+- **SonarQube Cloud (`main`):** [Project Overview](https://sonarcloud.io/project/overview?id=chethanregala_chaoslab-ai) — analysis `a01b5ca6-a54f-4a54-b0c5-e5f20f401a58`, Quality Gate **`OK`**, Reliability **`A`**, Security **`A`**, Maintainability **`A`**, Coverage **`83.5%`** (new code **`83.53%`**), Duplication **`0.0%`**, Security Hotspots **`0` (`100.0%` reviewed)**, Bugs **`0`**, Vulnerabilities **`0`**, Code Smells **`0`**.
+
+### 2. Historical Genuine (`DEMO_LIVE`) Executions (Prior Revisions)
+- **Four historical genuine `LOCAL_PASS` pipelines** (prior `checkout-v1` revision):
+  - `run-Mio2pn` (P1, Dec 21, 2026) — 4/4 stages, `86.780 s`, `8` Groq requests (`2,876` tokens), `1` Tirion repair (`16.282 s`), Guardian `LOCAL_PASS` (`600` property cases across seeds `2026, 9339, 21824`).
+  - `run-o9u1CG` (P1) — 4/4 stages, Guardian `LOCAL_PASS`.
+  - `run-gZrK00` & `run-ZzBeUk` (P2 scheduler `night-nnPTdI`) — 4/4 stages each, Guardian `LOCAL_PASS`.
+- **Historical partial / blocked genuine executions (preserved verbatim):**
+  - `night-nnPTdI` (P2 scheduler attempt) — blocked after approximately **2 hours and 11 minutes (`7,883,396 ms`)**: `2/6` slots completed (`run-gZrK00`, `run-ZzBeUk`), then `BLOCKED` on slot 2 (`run-EW60DU`, completed `Explorer`, `Reproduction`, `Repair`; skipped remaining `3` slots). Recorded `3` discoveries of **`1` unique defect** (repeated executions of the same checkout fixture do **not** represent multiple unique defects). Blockers recorded: `PIPELINE, UNSAFE, UNSAFE, UNSAFE, ACCOUNTING`.
+  - `run-17QvYR`, `run-Aog4yb`, `run-d4mcbU` (earlier P1 attempts) — stopped with `NEEDS_REVIEW` / `BLOCKED`.
+  - `run-oLa9P3` (`checkout-v2` P1.15) — stopped at Explorer validation (`NEEDS_REVIEW`, raw response not retained).
+  - `run-tLWipm` (`checkout-v2` P1.16, Dec 23, 2026) — `1` Groq request (`314` tokens), sanitized diagnostic confirmed legitimate Explorer `DECLINE` (`representation: "string"`, `length: 22`); application respected the decline and halted cleanly (`NEEDS_REVIEW`, `0` repairs, `0` unresolved accounting).
+
+### 3. Current Revision (`P1.17 + P2 + P3.1`) Offline / Simulated Verification
+- **Local combined suite (`npm.cmd test --offline --cache .npm`):** **`148/148` passed** (`0` failed, `0` skipped, `0` cancelled), including `58/58` protocol tests and `8/8` dashboard tests.
+- **Source-only LCOV (`20` files):** **`94.01%` lines**, `83.76%` branches, `93.09%` functions (`src/dashboard/*`: `90.68%` lines; pipeline `src/` excluding dashboard: `97.36%` lines; `0` missing CI LCOV records).
+- **Simulated 4-agent pipeline:** Verified end-to-end with `8` simulated requests, `8` distinct durable Omega execution identities, `1` simulated repair, `3` deterministic replays, protected regression red→green, and `600` Guardian property cases (`LOCAL_PASS`).
+
+### 4. Pending Qualification
+- **P1.17 genuine execution:** **Not yet run** (no standalone live run executed in order to preserve quota and deadline window).
+- **Six-consecutive-hour genuine unattended qualification:** **Outstanding** (not claimed as complete).
+
+---
+
+## DOT MATRIX Dashboard (P3.1)
+
+Launch the read-only loopback monitoring interface from the repository root (read-only — never triggers pipelines, repairs, or deployments):
+
+```powershell
+npm.cmd run dashboard
+```
+
+Default URL: `http://127.0.0.1:4173` (optional flags: `--root <path>`, `--port <port>`, or `CHAOSLAB_EVIDENCE_ROOT` / `CHAOSLAB_DASHBOARD_PORT`). See [`dashboard/README.md`](dashboard/README.md) for full details.
+
+- **Design system:** White canvas (`#FFFFFF`), near-black ink (`#101010`), neutral grays, and coral-blue (`#88D7DE`) reserved strictly for active or selected states. Zero external fonts or CDN assets.
+- **Seven views:**
+  1. **Mission Control** — Scoped KPIs, large four-agent circular-dot SVG intelligence loop (`Explorer → Reproduction → Repair → Guardian`) with continuous rectangular dotted circuit and gated return segment, selected evidence summary, six-hour schedule timeline, and recent milestones.
+  2. **Agent Intelligence** — Per-stage Omega durable IDs, decision/ack digests, receipts, and sanitized failure diagnostics.
+  3. **Defect Evidence** — Counterexample, 3× replay results, protected regression status, Guardian checks, and inert UTF-8 patch viewer (distinguishing candidate receipt from independent `LOCAL_PASS`).
+  4. **Execution History** — Searchable (`run-` / `night-` IDs), filterable (`mode`, `verdict`), paginated (`10 / 25 / 50` rows/page) archive across all runs.
+  5. **Resource Monitor** — 72-dot rolling-day capacity matrix, rolling vs. lifetime accounting breakdown, and explicit unavailable-live-quota notice.
+  6. **Morning Report** — Read-only viewer and restricted download links for generated `morning-report.json` / `.md`.
+  7. **System Health** — Local connection, freshness, evidence readability, ledger integrity (`PRAGMA quick_check`), unresolved fence, and scheduler lock status (does **not** claim Groq, Tirion, or SonarQube health).
+- **Active-state truthfulness:** Coral-blue enlargement (`1.15×`) and subtle perimeter pulse activate only when backed by validated running evidence (demonstrated on disposable `SIMULATED` fixtures; historical runs stay monochromatic). Respects `prefers-reduced-motion` and pauses when hidden.
+- **SQLite concurrency notice:** The current production ledger (`.chaoslab/p1/usage.sqlite`) uses `DELETE` journal mode, which passed concurrent read-only tests with zero sidecars. Active `WAL`-mode writer concurrency is not universally proven — **keep the dashboard stopped during a genuine six-hour unattended scheduler run** and inspect results after execution ends.
+
+---
+
+## Installation & Safe Execution Commands
+
+Requires **Node.js `24.x`** (Windows PowerShell uses `npm.cmd`).
+
+### Offline Setup & Verification (No Credentials Required)
+```powershell
+npm.cmd ci --ignore-scripts --strict-peer-deps --no-audit --no-fund
+npm.cmd run typecheck
+npm.cmd test
+```
+
+Focused suites:
+```powershell
+node --test tests/protocol.test.ts
+node --test tests/dashboard.test.ts
+node --test tests/scheduler.test.ts
+```
+
+### Simulated P2 Scheduler Demo (Offline, No Network or Tirion)
 ```powershell
 npm.cmd run schedule -- start --simulated
 npm.cmd run schedule -- status night-ABC123
 npm.cmd run schedule -- resume night-ABC123
 npm.cmd run schedule -- report night-ABC123
-node --test tests/scheduler.test.ts
+```
+*(Replace `night-ABC123` with the printed schedule ID. Uses accelerated synthetic quota epochs and real local execution timestamps — not overnight qualification.)*
+
+### Optional Tirion CLI Check
+```powershell
+$env:CHAOSLAB_TIRION_EXE = "<canonical-path-to-tirion.exe>"
+$env:CHAOSLAB_TIRION_SHA256 = "<verified-sha256-digest>"
+npm.cmd run smoke:tirion
 ```
 
-Replace `night-ABC123` with the printed identity. The simulation runs two local Omega pipelines ten seconds apart in a two-minute window, finishing early. Fixture requests use synthetic quota time (75 minutes between job epochs); execution timestamps are real. No network or Tirion. The scheduler suite includes a disposable child-process kill/restart demo, **not** overnight qualification. Ctrl+C cancels rather than simulating a crash. Use `resume` after abrupt termination; terminal schedules only regenerate reports. An ambiguous intent blocks review rather than replaying the worker.
-
-Private `.chaoslab/p2/<id>/` contains atomic scheduler state, version 1 `status.json`, per-run evidence and final `morning-report.md` / `.json`. Times are Unix milliseconds, slots zero-based. `status` reads current receipts and ledger, including during a job; the file is a transition/wait snapshot, not a liveness guarantee. Null accounting means unavailable. Counts in SIMULATED are fixture usage only. Treat the private tree as trusted local storage; hashes detect corruption, not malicious replacement. Run one checkout on a local disk, not shared storage. Do not launch P1 or probes alongside a schedule.
-
-**Future only, separate approval required:** `npm.cmd run schedule -- start --live --authorize-live` or `npm.cmd run schedule -- resume night-ABC123 --authorize-live`. Requires all P1 prerequisites below, the original accessible ledger with no unresolved usage, and approved unattended permissions and free quota. Never copy or recreate the ledger. Six hours, six slots 65 minutes apart, one pipeline at a time, 15 minutes required at admission. Conservative preflight can defer even with partial quota. No inference retries. A blocked, missed or interrupted schedule is not proof of uninterrupted qualification.
-
-## P1 — one live demonstration (Windows, explicit approval required)
-
-From the repository root, use the trusted executable and digest above, the worker's `chatgpt-2` OAuth profile name (configure it locally, never commit credentials) and `GROQ_API_KEY` in the ignored `.env`. Confirm free quota before starting. Do not run concurrent copies or the separate P0 probes during qualification. The CLI refuses CI. No alternate provider or automatic publication.
+### Genuine Execution (Explicit Owner Approval & Prerequisites Required)
+Requires `GROQ_API_KEY` in the ignored `.env` file, canonical `CHAOSLAB_TIRION_EXE` + `CHAOSLAB_TIRION_SHA256`, local `chatgpt-2` OAuth profile, clean `.chaoslab/p1/usage.sqlite` with zero unresolved usage, and confirmed free quota:
 
 ```powershell
+# Single live four-agent pipeline (refuses CI)
 npm.cmd run pipeline -- --live
+
+# Six-hour unattended scheduler (6 slots @ 65 min; explicit authorization flag)
+npm.cmd run schedule -- start --live --authorize-live
 ```
 
-For a separately approved resume, append the existing checkpointed run ID to the command. Omitting the ID starts a fresh run.
+---
 
-1. Explorer runs seeded fast-check (200 cases maximum before shrinking) and records the observed seed, path and amounts.
-2. Reproduction checks the discovery, replays it three times and runs an assertion generated from bounded integers against the baseline.
-3. Repair invokes one pinned Tirion worker with only read/edit tools in an isolated checkout. The worker sees neither test suite in its workspace. A Windows Job bounds its lifetime to 120 seconds.
-4. Guardian allows only a return-expression change, rechecks the red baseline, compiles a fresh snapshot, runs both tests and checks three seeds. `LOCAL_PASS` is local evidence only. `REJECTED` means verification failed, `BLOCKED` indicates an operational stop and `NEEDS_REVIEW` indicates incomplete or uncertain evidence. Never apply a patch based on model text.
+## Resource Limits & Accounting
 
-Keep `.chaoslab/p1/` private. Each `run-*` contains a mode-bound manifest, Omega SQLite runs, journal, checkpoint, stage intents, hashed JSON evidence and receipts, baseline, worker isolation, patch and status as far as execution reached. An interrupted run may have no final status. Hashes detect changes, not malicious replacement of the entire store. Resume validates completed receipts and skips their side effects. An intent without a receipt requires manual investigation; never delete it to retry. Unknown provider outcomes also fence the shared ledger pending reconciliation. No automatic inference or repair retries. This is not six-hour qualification.
+All ceilings are enforced locally by `.chaoslab/p1/usage.sqlite` (shared across pipelines; cannot observe external apps):
 
-## P0 evidence — December 20, 2026
-
-| Probe | Observed result |
+| Ceiling | Limit |
 | --- | --- |
-| Live Omega Core 1.8.0 + Groq `openai/gpt-oss-20b` | Two successful requests, one registered tool call, exact receipt returned by the model. 387 prompt + 63 completion tokens. |
-| SQLite and workflow recovery | Interrupted after the live step was checkpointed. A separate process resumed the workflow with the same result and no further inference. This does not prove recovery during an in-flight request. |
-| Live Tirion repair on a deliberately defective fixture | The existing ChatGPT OAuth profile patched one source line. Excessive discount changed from −50 to 0. All four checks passed; the protected test fingerprint was unchanged. |
-| Windows process control | Cooperative timeout and cancellation passed. An isolated Windows Job terminated a blocked test worker and its descendant. |
+| Concurrent production pipelines | `1` |
+| Requests per rolling minute / hour / day | `4` / `12` / `72` |
+| Tokens per rolling minute / day | `4,000` / `120,000` |
+| Requests per pipeline / per specialist | `8` / `2` (`decision` + `ack`) |
+| Tirion repair sessions per pipeline / timeout | `1` / `120 s` |
+| Overall pipeline wall limit | `15 min` |
+| Scheduler window / job interval | `6 hours` / `65 min` (`0, 65, 130, 195, 260, 325` min) |
+| Automatic inference retries / paid fallback | `0` / **None** |
 
-No raw traces, private worktrees, database files or credentials are included. Keep `.env` and `.chaoslab/` private. The live Groq probe is opt-in and disabled in CI. Tirion remains a separate subscription-backed repair worker.
+---
 
-**P1 live ceilings (`.chaoslab/p1/usage.sqlite`, shared across pipeline runs):** one concurrent Groq request; 4 requests and 4,000 tokens per minute; 72 requests and 120,000 tokens per day; 12 requests per rolling hour. Each agent gets one request and one receipt continuation. The first request obtains current Groq headers; lower remaining capacity constrains follow-ups. Missing quota or usage, network errors and refusals stop execution. The ledger cannot observe other applications' requests.
+## Evidence Storage & Security Boundaries
 
-## SonarQube Cloud verification (existing GitHub Actions integration)
+- **Private directories (ignored by Git):** `.env` and `.chaoslab/` store credentials, usage ledgers, Omega databases, stage intents, SHA-256 receipts, patches, and morning reports. Never commit them.
+- **Authorization & tool isolation:** `checkout-v2` removes native tool declarations from specialist decision requests; the model returns strict structured JSON (duplicate keys, unexpected properties, wrong-stage decisions, and invalid acknowledgements are rejected).
+- **Repair worker containment:** Pinned executable + SHA-256 check, isolated workspace without test suites, Windows Job Object termination on success/error/cancel/timeout. These are strong engineering safeguards, **not** a proven hostile-code sandbox.
+- **Dashboard hardening:** Loopback-only (`127.0.0.1` / `localhost` / `::1`), `GET`/`HEAD` only (`405` otherwise), strict CSP (`default-src 'none'; script-src 'self'; font-src 'none'`), `Host`/`Origin` validation (zero CORS), canonical path and hardlink rejection (`nlink !== 1`), sanitized diagnostics/patches, and zero access to `.env` or `.sqlite` downloads.
+- **Integrity caveat:** Hashes detect tampering within trusted local storage; they do not protect against malicious replacement of the entire local store.
 
-1. Confirm GitHub Actions is enabled and `SONAR_TOKEN` exists under **Settings → Secrets and variables → Actions** with analysis permission for this project. No Groq credential belongs in CI.
-2. Use the checked-in GitHub Actions workflow for [the linked project](https://sonarcloud.io/project/overview?id=chethanregala_chaoslab-ai). Keep Automatic Analysis off; do not add a second scanner.
-3. Open or update a same-repository PR targeting `main`. Check that the scan analyzed the PR head SHA, imported `lcov.info` without unresolved paths, and returned a passing quality gate. A missing, timed-out or skipped scan is not a pass. Fork and Dependabot PRs run offline tests only; require a reviewed, trusted scan before merge.
-4. Only after human review and manual merge, verify the push workflow and the separate `main` gate for the merged SHA. Do not change the gate to clear failures.
+---
 
-The local configuration is not evidence of remote analysis. The approved P0 main baseline passed; P1 requires its own remote analysis. See [SonarSource’s TypeScript coverage guide](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/test-coverage/javascript-typescript-test-coverage).
+## Real-World Use Cases
+
+- **Demonstrated today:** Automated boundary-defect discovery, deterministic reproduction, isolated repair, and independent verification on a controlled TypeScript checkout pricing module (`examples/checkout/price.ts`).
+- **Intended target teams (future roadmap):**
+  - *Software engineering teams* — overnight regression hunts on critical calculation or business-logic modules.
+  - *QA teams* — automatic minimization of property failures into repeatable regression tests.
+  - *E-commerce & financial software* — guarding pricing, discount, tax, ledger, and rounding invariants.
+  - *Open-source maintainers* — triaging edge-case defect reports with verified minimal candidate patches awaiting human PR review.
+
+## Known Limitations
+
+- **P1.17 has no standalone genuine qualification** yet, and **six-consecutive-hour genuine unattended qualification remains outstanding**.
+- Genuine model `DECLINE` responses (observed in `run-tLWipm`) and provider-side failures remain possible.
+- Arbitrary repository onboarding, multi-language support, PR auto-drafting, and remote sandboxed workers are **not** yet implemented.
+- Dashboard cold scan across `1,136` run directories takes ~`15.7–24.5 s` on Windows NTFS (warm cache hits in ~`13.7 ms`; `/api/snapshot` payload ~`513 KB`).
+- Animation FPS and runtime `prefers-reduced-motion` emulation were not measured in the sandboxed browser runner; genuine live active-agent animation has not yet been observed.
+- Original historical 192-file/6-file aggregate hashing scripts remain unrecovered; preservation is verified via a prospective per-file SHA-256 inventory (`207` immutable entries + `6` `run-tLWipm` files + `usage.sqlite`).
+
+## Future Roadmap
+
+1. Complete the genuine six-consecutive-hour unattended scheduler qualification.
+2. Add arbitrary repository onboarding with declarative property specs and containerized hostile-code sandboxing.
+3. Slim `/api/snapshot` payloads and add incremental directory indexing for faster dashboard cold starts.
+4. Support human-reviewed GitHub draft PR generation from independently verified `LOCAL_PASS` patches.
+
+## License & Acknowledgments
+
+Released under the [MIT License](LICENSE) © 2026 Chethan Regala.
+
+Built solo for the **WeMakeDevs Night Shift Hackathon 2026** using **Future AGI Omega Core**, **Groq**, **SonarSource Tirion**, **SonarQube Cloud**, **fast-check**, **TypeScript**, and **Node.js 24**.
