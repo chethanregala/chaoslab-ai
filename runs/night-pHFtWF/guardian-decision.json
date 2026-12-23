@@ -1,0 +1,11 @@
+{
+  "source": "Sanitized Guardian decision diagnostic for run-IbzGOk",
+  "stage": "Guardian",
+  "phase": "decision",
+  "category": "declined",
+  "at": 1798031963584,
+  "meteredTokens": 394,
+  "endedAt": "2026-12-23T13:19:23.633Z",
+  "completedCheckpointNodes": ["Explorer", "Reproduction", "Repair"],
+  "guardianVerdict": null
+}

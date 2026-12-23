@@ -1,0 +1,295 @@
+{
+  "version": 1,
+  "id": "night-pHFtWF",
+  "mode": "DEMO_LIVE",
+  "state": "BLOCKED",
+  "start": 1798027974085,
+  "plannedEnd": 1798049574085,
+  "end": 1798031964145,
+  "plannedMs": 21600000,
+  "elapsedMs": 3990060,
+  "remainingMs": 0,
+  "currentPipeline": null,
+  "stage": null,
+  "next": null,
+  "activity": {
+    "scheduled": 6,
+    "started": 2,
+    "completed": 1,
+    "pending": 0,
+    "deferred": 0,
+    "skipped": 4,
+    "blocked": 1,
+    "cancelled": 0,
+    "interrupted": 0,
+    "recovered": 0
+  },
+  "discoveries": 2,
+  "uniqueDefects": 1,
+  "jobs": [
+    {
+      "index": 0,
+      "due": 1798027974085,
+      "state": "COMPLETED",
+      "attempts": 1,
+      "recoveries": 0,
+      "repairIntents": 1,
+      "started": 1798027974124,
+      "run": "run-A27rxR",
+      "verdict": "LOCAL_PASS",
+      "finished": 1798028064080,
+      "proof": {
+        "done": [
+          "Explorer",
+          "Reproduction",
+          "Repair",
+          "Guardian"
+        ],
+        "counterexample": [
+          0,
+          1
+        ],
+        "replays": [
+          -1,
+          -1,
+          -1
+        ],
+        "baselineRed": true,
+        "candidate": "run-A27rxR/candidate.patch",
+        "guardian": "LOCAL_PASS",
+        "regressionGreen": true,
+        "propertyCases": 600,
+        "evidence": [
+          "run-A27rxR/Explorer.receipt",
+          "run-A27rxR/Reproduction.receipt",
+          "run-A27rxR/Repair.receipt",
+          "run-A27rxR/Guardian.receipt"
+        ]
+      },
+      "invalid": false,
+      "usage": {
+        "requests": 8,
+        "tokens": 2264,
+        "uncertain": 0,
+        "reserved": 0,
+        "failures": []
+      }
+    },
+    {
+      "index": 1,
+      "due": 1798031874085,
+      "state": "BLOCKED",
+      "attempts": 1,
+      "recoveries": 0,
+      "repairIntents": 1,
+      "started": 1798031874194,
+      "run": "run-IbzGOk",
+      "verdict": "NEEDS_REVIEW",
+      "finished": 1798031963757,
+      "failure": "PIPELINE",
+      "proof": {
+        "done": [
+          "Explorer",
+          "Reproduction",
+          "Repair"
+        ],
+        "counterexample": [
+          0,
+          1
+        ],
+        "replays": [
+          -1,
+          -1,
+          -1
+        ],
+        "baselineRed": true,
+        "candidate": "run-IbzGOk/candidate.patch",
+        "evidence": [
+          "run-IbzGOk/Explorer.receipt",
+          "run-IbzGOk/Reproduction.receipt",
+          "run-IbzGOk/Repair.receipt"
+        ]
+      },
+      "invalid": false,
+      "usage": {
+        "requests": 7,
+        "tokens": 1941,
+        "uncertain": 0,
+        "reserved": 0,
+        "failures": []
+      }
+    },
+    {
+      "index": 2,
+      "due": 1798035774085,
+      "state": "SKIPPED",
+      "attempts": 0,
+      "recoveries": 0,
+      "repairIntents": 0,
+      "finished": 1798031963844,
+      "failure": "UNSAFE",
+      "invalid": false
+    },
+    {
+      "index": 3,
+      "due": 1798039674085,
+      "state": "SKIPPED",
+      "attempts": 0,
+      "recoveries": 0,
+      "repairIntents": 0,
+      "finished": 1798031963919,
+      "failure": "UNSAFE",
+      "invalid": false
+    },
+    {
+      "index": 4,
+      "due": 1798043574085,
+      "state": "SKIPPED",
+      "attempts": 0,
+      "recoveries": 0,
+      "repairIntents": 0,
+      "finished": 1798031963987,
+      "failure": "UNSAFE",
+      "invalid": false
+    },
+    {
+      "index": 5,
+      "due": 1798047474085,
+      "state": "SKIPPED",
+      "attempts": 0,
+      "recoveries": 0,
+      "repairIntents": 0,
+      "finished": 1798031964060,
+      "failure": "UNSAFE",
+      "invalid": false
+    }
+  ],
+  "resources": {
+    "requests": 15,
+    "tokens": 4205,
+    "uncertain": 0,
+    "reserved": 0,
+    "repairIntents": 2,
+    "repairReceipts": 2,
+    "providerFailures": [],
+    "budgetDeferrals": 0
+  },
+  "accountFence": {
+    "uncertain": 0,
+    "reserved": 0
+  },
+  "latestGuardian": "LOCAL_PASS",
+  "restarts": 0,
+  "recentEvents": [
+    {
+      "at": 1798027974124,
+      "state": "RUNNING",
+      "job": 0
+    },
+    {
+      "at": 1798028064080,
+      "state": "COMPLETED",
+      "job": 0
+    },
+    {
+      "at": 1798028064129,
+      "state": "WAITING",
+      "job": 1
+    },
+    {
+      "at": 1798031874194,
+      "state": "RUNNING",
+      "job": 1
+    },
+    {
+      "at": 1798031963757,
+      "state": "BLOCKED",
+      "job": 1
+    },
+    {
+      "at": 1798031963844,
+      "state": "SKIPPED",
+      "job": 2
+    },
+    {
+      "at": 1798031963919,
+      "state": "SKIPPED",
+      "job": 3
+    },
+    {
+      "at": 1798031963987,
+      "state": "SKIPPED",
+      "job": 4
+    },
+    {
+      "at": 1798031964060,
+      "state": "SKIPPED",
+      "job": 5
+    },
+    {
+      "at": 1798031964145,
+      "state": "BLOCKED"
+    }
+  ],
+  "reportAvailable": true,
+  "events": [
+    {
+      "at": 1798027974124,
+      "state": "RUNNING",
+      "job": 0
+    },
+    {
+      "at": 1798028064080,
+      "state": "COMPLETED",
+      "job": 0
+    },
+    {
+      "at": 1798028064129,
+      "state": "WAITING",
+      "job": 1
+    },
+    {
+      "at": 1798031874194,
+      "state": "RUNNING",
+      "job": 1
+    },
+    {
+      "at": 1798031963757,
+      "state": "BLOCKED",
+      "job": 1
+    },
+    {
+      "at": 1798031963844,
+      "state": "SKIPPED",
+      "job": 2
+    },
+    {
+      "at": 1798031963919,
+      "state": "SKIPPED",
+      "job": 3
+    },
+    {
+      "at": 1798031963987,
+      "state": "SKIPPED",
+      "job": 4
+    },
+    {
+      "at": 1798031964060,
+      "state": "SKIPPED",
+      "job": 5
+    },
+    {
+      "at": 1798031964145,
+      "state": "BLOCKED"
+    }
+  ],
+  "blockers": [
+    "PIPELINE",
+    "UNSAFE",
+    "UNSAFE",
+    "UNSAFE",
+    "UNSAFE"
+  ],
+  "action": "Review blockers and external effects before any new execution.",
+  "integrity": "One owner; completed slots are not replayed. Repair intents are not proof of completion. P1 historical runs are outside this schedule."
+}

@@ -10,7 +10,7 @@
 
 ChaosLab AI is an evidence-driven autonomous software reliability engineering pipeline — **not** a generic chatbot and **not** an unrestricted self-healing production platform. It orchestrates four specialized agents through durable execution checkpoints to discover edge-case defects with property-based testing, reproduce them deterministically, delegate minimal isolated repairs to a restricted coding worker, and independently verify the candidate patch before preserving auditable evidence and a morning report.
 
-> **Qualification status (December 23, 2026):** The integrated `main` revision ([`5589863a`](https://github.com/chethanregala/chaoslab-ai/commit/5589863a02ee85ac3ca33a51b60d9a76d9d10814)) passes `148/148` offline/simulated tests on Windows CI and a passing SonarQube Cloud quality gate (`A / A / A`, `0` bugs, `0` vulnerabilities, `0` security hotspots, `0` code smells, `83.5%` overall coverage). **P1.17 has not yet completed standalone genuine execution, and the six-consecutive-hour genuine unattended qualification remains outstanding.**
+> **Qualification status (December 23, 2026):** The integrated `main` revision ([`5589863a`](https://github.com/chethanregala/chaoslab-ai/commit/5589863a02ee85ac3ca33a51b60d9a76d9d10814)) passes `148/148` offline/simulated tests on Windows CI and a passing SonarQube Cloud quality gate (`A / A / A`, `0` bugs, `0` vulnerabilities, `0` security hotspots, `0` code smells, `83.5%` overall coverage). **The [final genuine session](runs/night-pHFtWF/README.md) stopped after 1h 6m 30.060s. The six-hour requirement was not met.**
 
 ---
 
@@ -130,9 +130,9 @@ Genuine executions, offline verification, and simulated tests are kept strictly 
 - **Source-only LCOV (`20` files):** **`94.01%` lines**, `83.76%` branches, `93.09%` functions (`src/dashboard/*`: `90.68%` lines; pipeline `src/` excluding dashboard: `97.36%` lines; `0` missing CI LCOV records).
 - **Simulated 4-agent pipeline:** Verified end-to-end with `8` simulated requests, `8` distinct durable Omega execution identities, `1` simulated repair, `3` deterministic replays, protected regression red→green, and `600` Guardian property cases (`LOCAL_PASS`).
 
-### 4. Pending Qualification
-- **P1.17 genuine execution:** **Not yet run** (no standalone live run executed in order to preserve quota and deadline window).
-- **Six-consecutive-hour genuine unattended qualification:** **Outstanding** (not claimed as complete).
+### 4. Execution evidence
+
+The [genuine unattended run logs and qualification limitations](runs/README.md) cover two separate sessions. In the [final morning report](runs/night-pHFtWF/morning-report.md), one P1.17 pipeline passed locally, Guardian declined authorization on the second, and four slots were skipped. The [isolated pull-the-plug demonstration](runs/pull-the-plug/README.md) used simulated inference and repair.
 
 ---
 

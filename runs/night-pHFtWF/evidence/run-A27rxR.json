@@ -1,0 +1,16 @@
+{
+  "source": "Sanitized scheduler and specialist result extract",
+  "run": "run-A27rxR",
+  "mode": "DEMO_LIVE",
+  "completed": ["Explorer", "Reproduction", "Repair", "Guardian"],
+  "verdict": "LOCAL_PASS",
+  "requests": 8,
+  "tokens": 2264,
+  "counterexample": [0, 1],
+  "replays": [-1, -1, -1],
+  "baselineRed": true,
+  "worker": "Tirion",
+  "repairDurationMs": 21550,
+  "regressionGreen": true,
+  "guardian": {"verdict": "LOCAL_PASS", "seeds": [2026, 9339, 21824], "propertyCases": 600}
+}
