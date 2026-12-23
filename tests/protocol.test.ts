@@ -18,7 +18,7 @@ function pipeline(options: Extract<Parameters<typeof runPipeline>[0], { mode: 'S
 const root = resolve('.chaoslab/p1');
 mkdirSync(root, { recursive: true });
 const call = (name: string, args = '{}') => ({ id: 'offline-id', type: 'function', function: { name, arguments: args } });
-function answer(finish: string, calls: unknown[], content: string | null = null) {
+function answer(finish: string, calls: unknown[], content: unknown = null) {
   return Response.json({ model, choices: [{ index: 0, finish_reason: finish, message: {
     role: 'assistant', reasoning: 'private-test-reasoning', content, tool_calls: calls,
   } }], usage: { prompt_tokens: 120, completion_tokens: 80, total_tokens: 200,
@@ -44,19 +44,47 @@ function history(run: string) {
 }
 
 const authorize = JSON.stringify({ decision: decisions.Explorer });
-const invalidDecisions = [
-  ['decline', '{"decision":"DECLINE"}'], ['unknown', '{"decision":"YES"}'],
-  ['wrong stage', '{"decision":"DELEGATE_REPAIR"}'], ['missing', '{}'], ['invalid JSON', '{'],
-  ['duplicate key', '{"decision":"DECLINE","decision":"EXPLORE_BOUNDARY"}'],
-  ['extra argument', '{"decision":"EXPLORE_BOUNDARY","seed":42}'],
+function checkDiagnostic(run: string, phase: 'decision' | 'ack', category: string, representation = 'string') {
+  const { timing } = history(run);
+  const db = new DatabaseSync(join(root, run, 'omega.sqlite'), { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT id,payload_json FROM omega_durable_runs WHERE status='failed'").all();
+    assert.equal(rows.length, 1);
+    const diagnostic = JSON.parse(JSON.parse(String(rows[0].payload_json)).error);
+    const { at, length } = diagnostic;
+    assert.ok(Number.isSafeInteger(at) && at > 0);
+    if (representation === 'string') assert.ok(Number.isInteger(length) && length >= 0 && length <= 4096);
+    assert.deepEqual(diagnostic, { stage: 'Explorer', phase, category, representation, at,
+      ...(representation === 'string' && { length }), runId: rows[0].id, requestId: timing.at(-1)?.request });
+  } finally { db.close(); }
+}
+
+const invalidDecisions: [string, string, unknown, string?][] = [
+  ['decline', 'declined', '{"decision":"DECLINE"}'], ['unknown', 'unknown-decision', '{"decision":"YES"}'],
+  ['wrong stage', 'wrong-specialist', '{"decision":"DELEGATE_REPAIR"}'], ['missing', 'missing-decision', '{}'],
+  ['invalid JSON', 'invalid-json', '{'], ['duplicate key', 'duplicate-decision', '{"decision":"DECLINE","decision":"EXPLORE_BOUNDARY"}'],
+  ['extra argument', 'unexpected-properties', '{"decision":"EXPLORE_BOUNDARY","seed":42}'],
+  ['escaped duplicate', 'duplicate-decision', String.raw`{"decisi\u006fn":false,"decision":"EXPLORE_BOUNDARY"}`],
+  ['untrusted key', 'unexpected-properties', '{"decision":"EXPLORE_BOUNDARY","unsafe-input":"private-worker-error"}'],
+  ['typed decision', 'invalid-decision-type', '{"decision":false}'], ['JSON array', 'invalid-structure', `[${authorize}]`],
+  ['empty', 'missing-content', ''], ['null', 'missing-content', null, 'null'],
+  ['parsed object', 'unsupported-representation', JSON.parse(authorize), 'object'],
+  ['text parts', 'unsupported-representation', [{ type: 'text', text: authorize }], 'array'],
+  ['parsed wrapper', 'unsupported-representation', { parsed: JSON.parse(authorize) }, 'object'],
+  ['markdown', 'invalid-json', '```json\n' + authorize + '\n```'], ['prose', 'invalid-json', `yes ${authorize}`],
+  ['untrusted JSON', 'invalid-json', 'unsafe-input'.repeat(500)],
 ];
-const rejected: [string, () => Response][] = invalidDecisions.map(([label, text]) => [label, () => answer('stop', [], text)]);
-rejected.push(['tool call', () => answer('stop', [call(tools.Explorer)], authorize)],
-  ['truncated', () => answer('length', [], authorize)],
-  ['refusal', () => Response.json({ model, usage: { prompt_tokens: 10, completion_tokens: 5 }, choices: [
-    { finish_reason: 'stop', message: { role: 'assistant', content: authorize, refusal: 'no' } },
+const rejected: [string, string, () => Response, string?][] = invalidDecisions.map(([label, category, text, kind]) =>
+  [label, category, () => answer('stop', [], text), kind]);
+rejected.push(['tool call', 'unexpected-tool', () => answer('stop', [call(tools.Explorer)], authorize)],
+  ['truncated', 'incomplete-response', () => answer('length', [], authorize)],
+  ['absent content', 'missing-content', () => Response.json({ model, usage: { prompt_tokens: 10, completion_tokens: 5 }, choices: [
+    { finish_reason: 'stop', message: { role: 'assistant' } },
+  ] }, { headers: answer('stop', []).headers }), 'missing'],
+  ['refusal', 'provider-refusal', () => Response.json({ model, usage: { prompt_tokens: 10, completion_tokens: 5 }, choices: [
+    { finish_reason: 'stop', message: { role: 'assistant', content: authorize, refusal: 'unsafe-input' } },
   ] }, { headers: answer('stop', []).headers })]);
-for (const [label, reply] of rejected) {
+for (const [label, category, reply, kind] of rejected) {
   test(`checkout-v2 rejects ${label} before capability intent`, async t => {
     const offline = t.mock.fn(async () => reply());
     const result = await runPipeline({ mode, offline, worker: async () => assert.fail('worker') });
@@ -64,17 +92,22 @@ for (const [label, reply] of rejected) {
     assert.equal(result.verdict, 'NEEDS_REVIEW');
     assert.ok(!existsSync(join(root, result.run, 'Explorer.intent')));
     assert.deepEqual(result.completed, []);
+    checkDiagnostic(result.run, 'decision', category, kind);
   });
 }
 
-for (const fault of ['http', 'usage', 'missing ack', 'wrong ack', 'ack tool']) {
+for (const fault of ['http', 'usage', 'missing ack', 'wrong ack', 'ack tool', 'padded ack', 'wrapped ack']) {
   test(`checkout-v2 ${fault} cannot complete Explorer or replay a request`, async t => {
     let requests = 0;
-    const offline = async () => {
+    const offline: typeof fetch = async (_, init) => {
       requests++;
       if (fault === 'http') return new Response(null, { status: 400 });
       if (fault === 'usage') return Response.json({ model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: authorize } }] });
       if (requests === 1) return answer('stop', [], authorize);
+      const ack = String(init?.body).match(/ACK-[a-f0-9]{16}/)?.[0];
+      assert.ok(ack);
+      if (fault === 'padded ack') return answer('stop', [], ` ${ack}`);
+      if (fault === 'wrapped ack') return answer('stop', [], { ack });
       return answer('stop', fault === 'ack tool' ? [call(tools.Explorer)] : [], fault === 'missing ack' ? null : 'wrong');
     };
     const worker = t.mock.fn(async () => assert.fail('worker'));
@@ -85,9 +118,28 @@ for (const fault of ['http', 'usage', 'missing ack', 'wrong ack', 'ack tool']) {
     assert.ok(!existsSync(join(root, result.run, 'Explorer.receipt')));
     await runPipeline({ mode, offline, worker, resume: result.run });
     assert.equal(requests, prior ? 1 : 2);
+    if (!prior) checkDiagnostic(result.run, 'ack', fault === 'missing ack' ? 'missing-content' :
+      fault === 'ack tool' ? 'unexpected-tool' : fault === 'wrapped ack' ? 'unsupported-representation' : 'invalid-ack',
+      fault === 'missing ack' ? 'null' : fault === 'wrapped ack' ? 'object' : 'string');
     assert.equal(worker.mock.callCount(), 0);
   });
 }
+
+test('checkout-v2 Omega preserves valid whitespace and escaped authorizations through durable validation', async t => {
+  const variants = [String.raw`{"decisi\u006fn":"EXPLORE\u005fBOUNDARY"}`, ` \r\n{ "decision" :\t"EXPLORE_BOUNDARY" }\n`];
+  for (const text of variants) {
+    const offline = t.mock.fn<typeof fetch>(async (_, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.response_format) return answer('stop', [], text);
+      return answer('stop', [], JSON.stringify(body.messages).match(/ACK-[a-f0-9]{16}/)?.[0]);
+    });
+    const result = await runPipeline({ mode, offline, worker: async () => assert.fail('worker'), interruptAfter: 'Explorer' });
+    assert.deepEqual(result.completed, ['Explorer']);
+    assert.equal(offline.mock.callCount(), 2);
+    const proof = JSON.parse(JSON.parse(read(join(root, result.run, 'Explorer.decision'))).json);
+    assert.equal(proof.digest, hash(text));
+  }
+});
 
 test('checkout-v2 installed Omega strict wire, bound evidence and all eight durable model runs', async t => {
   const requests: string[] = [];

@@ -42,12 +42,45 @@ function simulatedText(content: string): typeof fetch {
     'x-ratelimit-remaining-requests': '90', 'x-ratelimit-remaining-tokens': '7000' } });
 }
 
+type Rejection = 'declined' | 'missing-content' | 'unsupported-representation' | 'invalid-json' |
+  'invalid-structure' | 'missing-decision' | 'unexpected-properties' | 'duplicate-decision' |
+  'invalid-decision-type' | 'unknown-decision' | 'wrong-specialist' | 'invalid-ack' |
+  'provider-refusal' | 'incomplete-response' | 'unexpected-tool' | 'validation-error';
+
+class InvalidAnswer extends Error {
+  constructor(category: Rejection) { super(category); }
+}
+
 export function validateAnswer(stage: Stage, content: unknown, ack?: string): asserts content is string {
-  assert.ok(typeof content === 'string');
-  if (ack !== undefined) return assert.equal(content, ack);
-  // JSON.parse alone would silently accept duplicate decision keys.
-  assert.match(content, /^[\t\n\r ]*\{\s*"decision"\s*:\s*"[A-Z_]+"\s*\}[\t\n\r ]*$/);
-  assert.deepEqual(JSON.parse(content), { decision: decisions[stage] });
+  if (content == null || content === '') throw new InvalidAnswer('missing-content');
+  if (typeof content !== 'string') throw new InvalidAnswer('unsupported-representation');
+  if (ack !== undefined) {
+    if (content !== ack) throw new InvalidAnswer('invalid-ack');
+    return;
+  }
+  let value;
+  try { value = JSON.parse(content); }
+  catch { throw new InvalidAnswer('invalid-json'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InvalidAnswer('invalid-structure');
+  if (!Object.hasOwn(value, 'decision')) throw new InvalidAnswer('missing-decision');
+  if (Object.keys(value).length !== 1) throw new InvalidAnswer('unexpected-properties');
+  if (typeof value.decision !== 'string') throw new InvalidAnswer('invalid-decision-type');
+  // JSON.parse collapses duplicates. Require exactly one string pair on the wire,
+  // but compare decoded keys and values so legal JSON escapes remain equivalent.
+  if (!/^\s*\{\s*"(?:[^"\\]|\\.)*"\s*:\s*"(?:[^"\\]|\\.)*"\s*\}\s*$/.test(content)) {
+    throw new InvalidAnswer('duplicate-decision');
+  }
+  if (value.decision === 'DECLINE') throw new InvalidAnswer('declined');
+  if (value.decision !== decisions[stage]) {
+    throw new InvalidAnswer(Object.values(decisions).includes(value.decision) ? 'wrong-specialist' : 'unknown-decision');
+  }
+}
+
+function representation(content: unknown) {
+  if (content === undefined) return 'missing';
+  if (content === null) return 'null';
+  if (Array.isArray(content)) return 'array';
+  return typeof content;
 }
 
 // One explicit durable run per phase. No provider-directed tools, retries or fallback.
@@ -62,9 +95,10 @@ export async function modelTurn(session: Session, stage: Stage, input: string, b
   const send = live ? fetch : session.offline ?? simulatedText(ack ?? JSON.stringify({ decision }));
   let paused = false;
   let sent = false;
+  let requestId: string | undefined;
   const transport = metered(ledger, run, stage, send, signal,
     live ? Date.now : () => (session.simulationEpoch ?? 0) + (stages.indexOf(stage) + 1) * 120_000,
-    live ? session.deadline : undefined, undefined, ack ? 1 : 0);
+    live ? session.deadline : undefined, id => { requestId = id; }, ack ? 1 : 0);
   const provider = createProviderFromModel(spec, { env: {}, apiKey, oneKey: false, retry: false, nativeStructuredOutput: true,
     fetch: async (url, init) => {
       signal.throwIfAborted();
@@ -76,16 +110,27 @@ export async function modelTurn(session: Session, stage: Stage, input: string, b
         json_schema: { name: stage, schema: format.schema, strict: true } });
       const response = await transport(url, init).catch(error => { paused = true; throw error; });
       const { choices, usage } = await response.json();
-      assert.ok(Array.isArray(choices) && choices.length === 1 && choices[0].finish_reason === 'stop');
-      const message = choices[0].message;
-      assert.ok(message.role === 'assistant' && message.refusal == null && message.function_call == null);
-      assert.ok(message.tool_calls == null || (Array.isArray(message.tool_calls) && !message.tool_calls.length));
-      try { validateAnswer(stage, message.content, ack); }
-      catch { throw Error('Invalid specialist response'); }
+      const choice = Array.isArray(choices) && choices.length === 1 ? choices[0] : undefined;
+      const message = choice?.message;
+      const content: unknown = message?.content;
+      try {
+        if (!choice || message?.role !== 'assistant') throw new InvalidAnswer('invalid-structure');
+        if (message.refusal != null || choice.finish_reason === 'refusal') throw new InvalidAnswer('provider-refusal');
+        if (message.function_call != null || (message.tool_calls != null &&
+          (!Array.isArray(message.tool_calls) || message.tool_calls.length))) throw new InvalidAnswer('unexpected-tool');
+        if (choice.finish_reason !== 'stop') throw new InvalidAnswer('incomplete-response');
+        validateAnswer(stage, content, ack);
+      } catch (error) {
+        // Omega persists this error in the failed run. Never forward a parser exception or response.
+        throw Error(JSON.stringify({ stage, phase: ack === undefined ? 'decision' : 'ack',
+          category: error instanceof InvalidAnswer ? error.message : 'validation-error',
+          representation: representation(content), length: typeof content === 'string' ? Math.min(content.length, 4096) : undefined,
+          runId: queued.id, requestId, at: Date.now() }));
+      }
       signal.throwIfAborted();
       init?.signal?.throwIfAborted();
       return Response.json({ model, usage: { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens },
-        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: message.content } }] });
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] });
     }, ...deadlines satisfies ModelStreamStallOptions });
   const specialist = agent({ name: stage, model: spec, instructions: ack ? 'Copy only the exact ACK token for the completed operation.' :
     `${duties[stage]} Authorize ${decision} only for this application-bound operation; otherwise DECLINE. Return JSON.` });
