@@ -568,8 +568,8 @@ export class ChaosLabEvidenceReader {
     const omegaInfo = needTimestamps
       ? this.extractOmegaInfo(dir, false)
       : { startedAt: null, endedAt: null, runsByAgent: new Map(), diagnostic: null };
-    const startedMs = ledgerEntry?.firstAt ?? (omegaInfo.startedAt ? Date.parse(omegaInfo.startedAt) : NaN);
-    const endedMs = ledgerEntry?.lastAt ?? (omegaInfo.endedAt ? Date.parse(omegaInfo.endedAt) : NaN);
+    const startedMs = ledgerEntry?.firstAt ?? (omegaInfo.startedAt ? Date.parse(omegaInfo.startedAt) : Number.NaN);
+    const endedMs = ledgerEntry?.lastAt ?? (omegaInfo.endedAt ? Date.parse(omegaInfo.endedAt) : Number.NaN);
     const startedAt = omegaInfo.startedAt ?? (Number.isFinite(startedMs) ? new Date(startedMs).toISOString() : null);
     const endedAt = omegaInfo.endedAt ?? (Number.isFinite(endedMs) ? new Date(endedMs).toISOString() : null);
     const durationMs = startedAt && endedAt ? Math.max(0, Date.parse(endedAt) - Date.parse(startedAt)) : null;
@@ -806,13 +806,13 @@ export class ChaosLabEvidenceReader {
 
   listRuns(forceRefresh = false, activeRunningPipeline: string | null = null): RunSummary[] {
     const { p1Dir, p2Dir } = this.getPrivateDirs();
-    const p1Names = p1Dir ? readdirSync(p1Dir).filter(isValidRunId).sort() : [];
+    const p1Names = p1Dir ? readdirSync(p1Dir).filter(isValidRunId).sort((a, b) => a.localeCompare(b)) : [];
     const p2Entries: { scheduleId: string; dir: string; runId: string }[] = [];
     if (p2Dir) {
       for (const n of readdirSync(p2Dir, { withFileTypes: true })) {
         if (!n.isDirectory() || !isValidNightId(n.name)) continue;
         const nightDir = assertSafeDirectory(join(p2Dir, n.name));
-        for (const r of readdirSync(nightDir).filter(isValidRunId).sort()) {
+        for (const r of readdirSync(nightDir).filter(isValidRunId).sort((a, b) => a.localeCompare(b))) {
           p2Entries.push({ scheduleId: n.name, dir: nightDir, runId: r });
         }
       }

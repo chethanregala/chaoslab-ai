@@ -46,7 +46,7 @@ function makeEl(tag, className, text) {
 
 function fmtTime(isoOrMs) {
   if (isoOrMs === null || isoOrMs === undefined) return 'Unavailable';
-  const d = typeof isoOrMs === 'number' ? new Date(isoOrMs) : new Date(isoOrMs);
+  const d = new Date(isoOrMs);
   if (Number.isNaN(d.getTime())) return 'Unavailable';
   return d.toISOString().replace('T', ' ').replace('Z', ' UTC');
 }
