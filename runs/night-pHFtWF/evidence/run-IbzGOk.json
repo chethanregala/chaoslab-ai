@@ -1,0 +1,15 @@
+{
+  "source": "Sanitized scheduler and specialist result extract",
+  "run": "run-IbzGOk",
+  "mode": "DEMO_LIVE",
+  "completed": ["Explorer", "Reproduction", "Repair"],
+  "verdict": "NEEDS_REVIEW",
+  "requests": 7,
+  "tokens": 1941,
+  "counterexample": [0, 1],
+  "replays": [-1, -1, -1],
+  "baselineRed": true,
+  "worker": "Tirion",
+  "repairDurationMs": 23057,
+  "guardian": {"decision": "DECLINE", "verificationExecuted": false, "verdict": null}
+}

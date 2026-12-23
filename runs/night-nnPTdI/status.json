@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "id": "night-nnPTdI",
+  "mode": "DEMO_LIVE",
+  "state": "BLOCKED",
+  "start": 1797960410707,
+  "plannedEnd": 1797982010707,
+  "end": 1797968294103,
+  "plannedMs": 21600000,
+  "elapsedMs": 7883396,
+  "remainingMs": 0,
+  "currentPipeline": null,
+  "stage": null,
+  "next": null,
+  "activity": {
+    "scheduled": 6,
+    "started": 3,
+    "completed": 2,
+    "pending": 0,
+    "deferred": 0,
+    "skipped": 3,
+    "blocked": 1,
+    "cancelled": 0,
+    "interrupted": 0,
+    "recovered": 0
+  },
+  "discoveries": 3,
+  "uniqueDefects": 1,
+  "jobs": [
+    {
+      "index": 0,
+      "due": 1797960410707,
+      "state": "COMPLETED",
+      "attempts": 1,
+      "recoveries": 0,
+      "repairIntents": 1,
+      "started": 1797960410733,
+      "run": "run-gZrK00",
+      "verdict": "LOCAL_PASS",
+      "finished": 1797960493456,
+      "proof": {
+        "done": [
+          "Explorer",
+          "Reproduction",
+          "Repair",
+          "Guardian"
+        ],
+        "counterexample": [
+          0,
+          1
+        ],
+        "replays": [
+          -1,
+          -1,
+          -1
+        ],
+        "baselineRed": true,
+        "candidate": "run-gZrK00/candidate.patch",
+        "guardian": "LOCAL_PASS",
+        "regressionGreen": true,
+        "propertyCases": 600,
+        "evidence": [
+          "run-gZrK00/Explorer.receipt",
+          "run-gZrK00/Reproduction.receipt",
+          "run-gZrK00/Repair.receipt",
+          "run-gZrK00/Guardian.receipt"
+        ]
+      },
+      "invalid": false,
+      "usage": {
+        "requests": 8,
+        "tokens": 1763,
+        "uncertain": 0,
+        "reserved": 0,
+        "failures": []
+      }
+    },
+    {
+      "index": 1,
+      "due": 1797964310707,
+      "state": "COMPLETED",
+      "attempts": 1,
+      "recoveries": 0,
+      "repairIntents": 1,
+      "started": 1797964310784,
+      "run": "run-ZzBeUk",
+      "verdict": "LOCAL_PASS",
+      "finished": 1797964398823,
+      "proof": {
+        "done": [
+          "Explorer",
+          "Reproduction",
+          "Repair",
+          "Guardian"
+        ],
+        "counterexample": [
+          0,
+          1
+        ],
+        "replays": [
+          -1,
+          -1,
+          -1
+        ],
+        "baselineRed": true,
+        "candidate": "run-ZzBeUk/candidate.patch",
+        "guardian": "LOCAL_PASS",
+        "regressionGreen": true,
+        "propertyCases": 600,
+        "evidence": [
+          "run-ZzBeUk/Explorer.receipt",
+          "run-ZzBeUk/Reproduction.receipt",
+          "run-ZzBeUk/Repair.receipt",
+          "run-ZzBeUk/Guardian.receipt"
+        ]
+      },
+      "invalid": false,
+      "usage": {
+        "requests": 8,
+        "tokens": 1746,
+        "uncertain": 0,
+        "reserved": 0,
+        "failures": []
+      }
+    },
+    {
+      "index": 2,
+      "due": 1797968210707,
+      "state": "BLOCKED",
+      "attempts": 1,
+      "recoveries": 0,
+      "repairIntents": 1,
+      "started": 1797968210815,
+      "run": "run-EW60DU",
+      "verdict": "BLOCKED",
+      "finished": 1797968293767,
+      "failure": "PIPELINE",
+      "proof": {
+        "done": [
+          "Explorer",
+          "Reproduction",
+          "Repair"
+        ],
+        "stage": "Guardian",
+        "counterexample": [
+          0,
+          1
+        ],
+        "replays": [
+          -1,
+          -1,
+          -1
+        ],
+        "baselineRed": true,
+        "candidate": "run-EW60DU/candidate.patch",
+        "evidence": [
+          "run-EW60DU/Explorer.receipt",
+          "run-EW60DU/Reproduction.receipt",
+          "run-EW60DU/Repair.receipt"
+        ]
+      },
+      "invalid": false,
+      "usage": {
+        "requests": 6,
+        "tokens": 1317,
+        "uncertain": 1,
+        "reserved": 1366,
+        "failures": [
+          "invalid-request"
+        ]
+      }
+    },
+    {
+      "index": 3,
+      "due": 1797972110707,
+      "state": "SKIPPED",
+      "attempts": 0,
+      "recoveries": 0,
+      "repairIntents": 0,
+      "finished": 1797968293858,
+      "failure": "UNSAFE",
+      "invalid": false
+    },
+    {
+      "index": 4,
+      "due": 1797976010707,
+      "state": "SKIPPED",
+      "attempts": 0,
+      "recoveries": 0,
+      "repairIntents": 0,
+      "finished": 1797968293941,
+      "failure": "UNSAFE",
+      "invalid": false
+    },
+    {
+      "index": 5,
+      "due": 1797979910707,
+      "state": "SKIPPED",
+      "attempts": 0,
+      "recoveries": 0,
+      "repairIntents": 0,
+      "finished": 1797968294020,
+      "failure": "UNSAFE",
+      "invalid": false
+    }
+  ],
+  "resources": {
+    "requests": 22,
+    "tokens": 4826,
+    "uncertain": 1,
+    "reserved": 1366,
+    "repairIntents": 3,
+    "repairReceipts": 3,
+    "providerFailures": [
+      "invalid-request"
+    ],
+    "budgetDeferrals": 0
+  },
+  "accountFence": {
+    "uncertain": 1,
+    "reserved": 1366
+  },
+  "latestGuardian": "LOCAL_PASS",
+  "restarts": 0,
+  "recentEvents": [
+    {
+      "at": 1797960410733,
+      "state": "RUNNING",
+      "job": 0
+    },
+    {
+      "at": 1797960493456,
+      "state": "COMPLETED",
+      "job": 0
+    },
+    {
+      "at": 1797960493498,
+      "state": "WAITING",
+      "job": 1
+    },
+    {
+      "at": 1797964310784,
+      "state": "RUNNING",
+      "job": 1
+    },
+    {
+      "at": 1797964398823,
+      "state": "COMPLETED",
+      "job": 1
+    },
+    {
+      "at": 1797964398881,
+      "state": "WAITING",
+      "job": 2
+    },
+    {
+      "at": 1797968210815,
+      "state": "RUNNING",
+      "job": 2
+    },
+    {
+      "at": 1797968293767,
+      "state": "BLOCKED",
+      "job": 2
+    },
+    {
+      "at": 1797968293858,
+      "state": "SKIPPED",
+      "job": 3
+    },
+    {
+      "at": 1797968293941,
+      "state": "SKIPPED",
+      "job": 4
+    },
+    {
+      "at": 1797968294020,
+      "state": "SKIPPED",
+      "job": 5
+    },
+    {
+      "at": 1797968294103,
+      "state": "BLOCKED"
+    }
+  ],
+  "reportAvailable": true
+}
