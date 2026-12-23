@@ -4,14 +4,23 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "engines": { "node": "24.x" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
+    "dashboard": "node src/dashboard/server.ts",
+    "schedule": "node src/schedule.ts",
+    "pipeline": "node src/pipeline.ts",
+    "reconcile": "node src/reconcile.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --experimental-test-coverage --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info scripts/omega-smoke.ts scripts/groq-smoke.ts tests/p0.test.ts",
+    "test": "node --test --experimental-test-coverage --test-coverage-exclude=.chaoslab/** --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info scripts/omega-smoke.ts scripts/groq-smoke.ts tests/p0.test.ts tests/checkout.test.ts tests/worker.test.ts tests/pipeline.test.ts tests/budget.test.ts tests/timing.test.ts tests/protocol.test.ts tests/security.test.ts tests/diagnostics.test.ts tests/recovery.test.ts tests/scheduler.test.ts tests/report.test.ts tests/dashboard.test.ts",
     "smoke:omega": "node scripts/omega-smoke.ts",
     "smoke:tirion": "node scripts/tirion-smoke.ts"
   },
-  "dependencies": { "@future-agi/omega-core": "1.8.0" },
+  "dependencies": {
+    "@future-agi/omega-core": "1.8.0",
+    "fast-check": "5.0.1"
+  },
   "devDependencies": {
     "@types/node": "24.19.5",
     "typescript": "7.1.2"

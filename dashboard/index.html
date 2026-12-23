@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CHAOSLAB AI — DOT MATRIX Reliability Intelligence</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="app-shell">
+    <aside class="rail" aria-label="Primary navigation">
+      <div class="brand">
+        <div id="brand-mark" class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <div class="brand-title">CHAOSLAB AI</div>
+          <div class="brand-sub">DOT MATRIX // P3.1</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" role="tablist" aria-label="Dashboard sections" aria-orientation="vertical">
+        <button class="nav-item is-active" role="tab" id="tab-mission" aria-selected="true" aria-controls="panel-mission" data-view="mission">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Mission Control</span>
+        </button>
+        <button class="nav-item" role="tab" id="tab-agents" aria-selected="false" aria-controls="panel-agents" data-view="agents" tabindex="-1">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Agent Intelligence</span>
+        </button>
+        <button class="nav-item" role="tab" id="tab-defect" aria-selected="false" aria-controls="panel-defect" data-view="defect" tabindex="-1">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Defect Evidence</span>
+        </button>
+        <button class="nav-item" role="tab" id="tab-history" aria-selected="false" aria-controls="panel-history" data-view="history" tabindex="-1">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Execution History</span>
+        </button>
+        <button class="nav-item" role="tab" id="tab-resources" aria-selected="false" aria-controls="panel-resources" data-view="resources" tabindex="-1">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Resource Monitor</span>
+        </button>
+        <button class="nav-item" role="tab" id="tab-report" aria-selected="false" aria-controls="panel-report" data-view="report" tabindex="-1">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Morning Report</span>
+        </button>
+        <button class="nav-item" role="tab" id="tab-health" aria-selected="false" aria-controls="panel-health" data-view="health" tabindex="-1">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>System Health</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="rail-meta-label">OBSERVATION MODE</div>
+        <div class="rail-meta-value mono" id="rail-observer-status">READ-ONLY // LOOPBACK</div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-identity">
+          <div class="topbar-kicker">AUTONOMOUS RELIABILITY INTELLIGENCE</div>
+          <div class="topbar-row">
+            <h1 class="topbar-title" id="topbar-title">Mission Control</h1>
+            <button type="button" class="pill mono copy-btn" id="topbar-run-btn" title="Click to copy selected run identifier">—</button>
+            <span class="pill" id="topbar-mode">—</span>
+            <span class="pill pill-strong" id="topbar-verdict">—</span>
+          </div>
+        </div>
+        <div class="topbar-telemetry">
+          <div class="freshness-badge" id="freshness-badge" aria-live="polite">
+            <span class="status-dot" id="freshness-dot" aria-hidden="true"></span>
+            <span id="freshness-text">Connecting…</span>
+          </div>
+          <div class="mono muted small" id="topbar-updated">Last update: —</div>
+        </div>
+      </header>
+
+      <div id="stale-banner" class="banner is-hidden" role="status" aria-live="polite">
+        <span class="banner-mark">!</span>
+        <span id="stale-banner-text">Displaying last valid snapshot; live telemetry refresh unavailable.</span>
+      </div>
+
+      <main id="main-content" class="main-content">
+        <!-- 1. Mission Control -->
+        <section id="panel-mission" class="panel is-visible" role="tabpanel" aria-labelledby="tab-mission">
+          <div id="historical-context-note" class="context-bar is-hidden"></div>
+          <div class="kpi-grid" id="mission-kpis"></div>
+
+          <article class="card loop-card">
+            <div class="card-head">
+              <div>
+                <h2>Four-Agent Intelligence Loop</h2>
+                <p class="muted small">Clockwise execution circuit: Explorer → Reproduction → Repair → Guardian. Return segment is scheduler-gated only.</p>
+              </div>
+              <span class="mono small muted" id="loop-protocol-label">—</span>
+            </div>
+            <div id="agent-loop-mount"></div>
+          </article>
+
+          <div class="two-col">
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Selected Execution Evidence</h2>
+                  <p class="muted small">Verified defect, candidate, and Guardian summary for selected run</p>
+                </div>
+                <span class="pill mono" id="mission-guardian-verdict">—</span>
+              </div>
+              <div id="mission-guardian-body"></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Rolling &amp; Lifetime Accounting</h2>
+                  <p class="muted small">Authoritative local ledger scope (not live provider quota)</p>
+                </div>
+                <span class="pill mono" id="mission-admission-badge">—</span>
+              </div>
+              <div id="mission-resource-body"></div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Six-Hour Schedule Timeline</h2>
+                <p class="muted small" id="schedule-summary-sub">Autonomous scheduler slots</p>
+              </div>
+              <div class="schedule-durations mono small" id="schedule-durations">—</div>
+            </div>
+            <div class="timeline-grid" id="timeline-grid"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Recent Meaningful Events</h2>
+                <p class="muted small">Validated stage milestones from sealed execution evidence</p>
+              </div>
+              <span class="mono small muted" id="activity-run-label">—</span>
+            </div>
+            <ol class="milestone-list" id="milestone-list"></ol>
+          </article>
+        </section>
+
+        <!-- 2. Agent Intelligence -->
+        <section id="panel-agents" class="panel" role="tabpanel" aria-labelledby="tab-agents" hidden>
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Specialist Decision &amp; Acknowledgement Protocol</h2>
+                <p class="muted small">Per-stage Omega durable identities, handoffs, receipts, and sanitized diagnostics (checkout-v1 &amp; checkout-v2)</p>
+              </div>
+              <span class="mono small muted" id="agents-run-label">—</span>
+            </div>
+            <div id="agent-loop-mirror" class="loop-mirror-wrap"></div>
+            <div class="specialist-grid" id="specialist-grid"></div>
+            <div id="diagnostic-box" class="diagnostic-box is-hidden"></div>
+          </article>
+        </section>
+
+        <!-- 3. Defect Evidence -->
+        <section id="panel-defect" class="panel" role="tabpanel" aria-labelledby="tab-defect" hidden>
+          <div class="two-col">
+            <article class="card">
+              <div class="card-head">
+                <h2>Defect Discovery &amp; Replay</h2>
+                <span class="mono small muted" id="defect-run-label">—</span>
+              </div>
+              <div id="defect-evidence-body"></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h2>Guardian Independent Verification</h2>
+                <span class="pill mono" id="defect-guardian-badge">—</span>
+              </div>
+              <div id="guardian-evidence-body"></div>
+            </article>
+          </div>
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Repair Evidence &amp; Isolated Patch</h2>
+                <p class="muted small">Inert UTF-8 text rendering; candidate receipt is distinct from independent Guardian approval</p>
+              </div>
+              <span class="mono small muted" id="repair-worker-badge">—</span>
+            </div>
+            <div id="repair-evidence-body"></div>
+          </article>
+        </section>
+
+        <!-- 4. Execution History -->
+        <section id="panel-history" class="panel" role="tabpanel" aria-labelledby="tab-history" hidden>
+          <article class="card">
+            <div class="card-head history-controls">
+              <div>
+                <h2>Execution History</h2>
+                <p class="muted small">Search and paginate validated P1 runs and P2 scheduler sessions</p>
+              </div>
+              <div class="filter-bar">
+                <label class="filter-label">
+                  <span>Search ID</span>
+                  <input id="history-search" class="text-input mono" type="search" placeholder="run- or night- ID" autocomplete="off">
+                </label>
+                <label class="filter-label">
+                  <span>Mode</span>
+                  <select id="filter-mode" class="select-input">
+                    <option value="ALL">All modes</option>
+                    <option value="DEMO_LIVE">Genuine (DEMO_LIVE)</option>
+                    <option value="SIMULATED">Simulated</option>
+                  </select>
+                </label>
+                <label class="filter-label">
+                  <span>Outcome</span>
+                  <select id="filter-verdict" class="select-input">
+                    <option value="ALL">All verdicts</option>
+                    <option value="LOCAL_PASS">LOCAL_PASS</option>
+                    <option value="BLOCKED">BLOCKED</option>
+                    <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
+                    <option value="REJECTED">REJECTED</option>
+                    <option value="RUNNING">RUNNING</option>
+                  </select>
+                </label>
+                <label class="filter-label">
+                  <span>Rows / page</span>
+                  <select id="history-page-size" class="select-input">
+                    <option value="10" selected>10</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div id="history-nights-strip" class="nights-strip"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Run ID</th>
+                    <th>Mode</th>
+                    <th>Protocol</th>
+                    <th>Started</th>
+                    <th>Stages</th>
+                    <th>Verdict</th>
+                    <th>Req / Tok</th>
+                    <th>Fix / Cases</th>
+                  </tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pagination-bar">
+              <span class="mono small muted" id="history-count">—</span>
+              <div class="pagination-controls">
+                <button type="button" class="btn-link mono" id="history-prev">← Prev</button>
+                <span class="mono small" id="history-page-info">Page 1</span>
+                <button type="button" class="btn-link mono" id="history-next">Next →</button>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- 5. Resource Monitor -->
+        <section id="panel-resources" class="panel" role="tabpanel" aria-labelledby="tab-resources" hidden>
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>Rolling 24-Hour Request Capacity (72 Application Limit)</h2>
+                <p class="muted small">Black dots: consumed in rolling 24h · Coral-blue dots: remaining local ceiling headroom</p>
+              </div>
+              <span class="pill mono" id="resource-admission-pill">—</span>
+            </div>
+            <div id="capacity-dots-grid" class="capacity-dots" role="img" aria-label="72-request daily capacity matrix"></div>
+            <div id="capacity-legend" class="capacity-legend mono small"></div>
+          </article>
+          <div class="two-col">
+            <article class="card">
+              <div class="card-head">
+                <h2>Rolling Windows &amp; Lifetime Accounting</h2>
+                <span class="mono small muted" id="resource-model-label">—</span>
+              </div>
+              <div id="resource-metrics-body"></div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h2>Historical Provider Quota Snapshot</h2>
+                <span class="mono small muted">Observation only</span>
+              </div>
+              <div id="provider-headers-body"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 6. Morning Report -->
+        <section id="panel-report" class="panel" role="tabpanel" aria-labelledby="tab-report" hidden>
+          <article class="card">
+            <div class="card-head report-head">
+              <div>
+                <h2>Morning Report</h2>
+                <p class="muted small">Read-only view of authorized generated scheduler reports (never regenerated on view)</p>
+              </div>
+              <div class="filter-bar">
+                <label class="filter-label">
+                  <span>Schedule</span>
+                  <select id="report-night-select" class="select-input"></select>
+                </label>
+                <a id="download-report-json" class="btn-link mono" href="#">Download JSON</a>
+                <a id="download-report-md" class="btn-link mono" href="#">Download MD</a>
+              </div>
+            </div>
+            <div id="morning-report-summary" class="report-summary"></div>
+            <div class="report-md-wrap">
+              <div class="small muted mono report-md-label">GENERATED MARKDOWN (ESCAPED PLAIN TEXT)</div>
+              <pre id="morning-report-md" class="code-block"></pre>
+            </div>
+          </article>
+        </section>
+
+        <!-- 7. System Health -->
+        <section id="panel-health" class="panel" role="tabpanel" aria-labelledby="tab-health" hidden>
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h2>System Health &amp; Observability</h2>
+                <p class="muted small">Verified local conditions only — external Groq, Tirion, and SonarQube health are not probed</p>
+              </div>
+              <span class="mono small muted" id="health-root-label">—</span>
+            </div>
+            <div id="system-health-grid" class="health-grid"></div>
+            <div id="health-blockers-box" class="blockers-box"></div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="/agents.js"></script>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

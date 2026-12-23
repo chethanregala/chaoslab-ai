@@ -1,4 +1,4 @@
-name: P0 verification
+name: ChaosLab verification
 
 on:
   push:
@@ -34,6 +34,13 @@ jobs:
           foreach ($script in 'omega-smoke', 'groq-smoke', 'tirion-smoke', 'forced-cleanup') {
             if (!(Select-String -Quiet -Path lcov.info -Pattern "^SF:scripts[\\/]$script\.ts$")) {
               throw "Missing coverage for $script"
+            }
+          }
+          $sources = Get-ChildItem -Recurse -File -Path src,examples -Filter '*.ts'
+          foreach ($file in $sources) {
+            $relative = [IO.Path]::GetRelativePath($PWD.Path, $file.FullName)
+            if (!(Select-String -Quiet -SimpleMatch -Path lcov.info -Pattern "SF:$relative")) {
+              throw "Missing coverage for $relative"
             }
           }
       # Never run a privileged pull_request_target workflow against fork code.
