@@ -4,13 +4,17 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { model, openLedger } from '../src/budget.ts';
-import { stages } from '../src/contracts.ts';
+import { decisions, protocolVersion, stages } from '../src/contracts.ts';
 import { hash, read, source } from '../src/discovery.ts';
-import { pipeline } from '../src/pipeline.ts';
+import { pipeline as runPipeline, previous } from '../src/pipeline.ts';
 import { reconcile } from '../src/reconcile.ts';
 import { protocol, tools } from '../src/protocol.ts';
 
+// Explicit checkout-v1 fixtures: retain the original native-call incident contract.
 const mode = 'SIMULATED';
+function pipeline(options: Extract<Parameters<typeof runPipeline>[0], { mode: 'SIMULATED' }>) {
+  return runPipeline({ ...options, legacyV1: true });
+}
 const root = resolve('.chaoslab/p1');
 mkdirSync(root, { recursive: true });
 const call = (name: string, args = '{}') => ({ id: 'offline-id', type: 'function', function: { name, arguments: args } });
@@ -39,11 +43,125 @@ function history(run: string) {
   } finally { db.close(); }
 }
 
+const authorize = JSON.stringify({ decision: decisions.Explorer });
+const invalidDecisions = [
+  ['decline', '{"decision":"DECLINE"}'], ['unknown', '{"decision":"YES"}'],
+  ['wrong stage', '{"decision":"DELEGATE_REPAIR"}'], ['missing', '{}'], ['invalid JSON', '{'],
+  ['duplicate key', '{"decision":"DECLINE","decision":"EXPLORE_BOUNDARY"}'],
+  ['extra argument', '{"decision":"EXPLORE_BOUNDARY","seed":42}'],
+];
+const rejected: [string, () => Response][] = invalidDecisions.map(([label, text]) => [label, () => answer('stop', [], text)]);
+rejected.push(['tool call', () => answer('stop', [call(tools.Explorer)], authorize)],
+  ['truncated', () => answer('length', [], authorize)],
+  ['refusal', () => Response.json({ model, usage: { prompt_tokens: 10, completion_tokens: 5 }, choices: [
+    { finish_reason: 'stop', message: { role: 'assistant', content: authorize, refusal: 'no' } },
+  ] }, { headers: answer('stop', []).headers })]);
+for (const [label, reply] of rejected) {
+  test(`checkout-v2 rejects ${label} before capability intent`, async t => {
+    const offline = t.mock.fn(async () => reply());
+    const result = await runPipeline({ mode, offline, worker: async () => assert.fail('worker') });
+    assert.equal(offline.mock.callCount(), 1);
+    assert.equal(result.verdict, 'NEEDS_REVIEW');
+    assert.ok(!existsSync(join(root, result.run, 'Explorer.intent')));
+    assert.deepEqual(result.completed, []);
+  });
+}
+
+for (const fault of ['http', 'usage', 'missing ack', 'wrong ack', 'ack tool']) {
+  test(`checkout-v2 ${fault} cannot complete Explorer or replay a request`, async t => {
+    let requests = 0;
+    const offline = async () => {
+      requests++;
+      if (fault === 'http') return new Response(null, { status: 400 });
+      if (fault === 'usage') return Response.json({ model, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: authorize } }] });
+      if (requests === 1) return answer('stop', [], authorize);
+      return answer('stop', fault === 'ack tool' ? [call(tools.Explorer)] : [], fault === 'missing ack' ? null : 'wrong');
+    };
+    const worker = t.mock.fn(async () => assert.fail('worker'));
+    const result = await runPipeline({ mode, offline, worker });
+    const prior = fault === 'http' || fault === 'usage';
+    assert.equal(result.verdict, prior ? 'BLOCKED' : 'NEEDS_REVIEW');
+    assert.equal(existsSync(join(root, result.run, 'Explorer.tool.json')), !prior);
+    assert.ok(!existsSync(join(root, result.run, 'Explorer.receipt')));
+    await runPipeline({ mode, offline, worker, resume: result.run });
+    assert.equal(requests, prior ? 1 : 2);
+    assert.equal(worker.mock.callCount(), 0);
+  });
+}
+
+test('checkout-v2 installed Omega strict wire, bound evidence and all eight durable model runs', async t => {
+  const requests: string[] = [];
+  const offline: typeof fetch = async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    const stage = stages[Math.floor(requests.length / 2)];
+    const decision = decisions[stage];
+    requests.push(String(init?.body));
+    assert.equal(body.model, model);
+    assert.equal(body.max_tokens, 384);
+    assert.equal(body.reasoning_effort, 'low');
+    assert.ok(!body.stream && !('tools' in body) && !('functions' in body) && !('tool_choice' in body));
+    if (requests.length % 2) {
+      assert.deepEqual(body.response_format, { type: 'json_schema', json_schema: { name: stage, strict: true,
+        schema: { type: 'object', properties: { decision: { type: 'string', enum: [decision, 'DECLINE'] } },
+          required: ['decision'], additionalProperties: false } } });
+      return answer('stop', [], JSON.stringify({ decision }));
+    }
+    assert.ok(!('response_format' in body));
+    return answer('stop', [], JSON.stringify(body.messages).match(/ACK-[a-f0-9]{16}/)?.[0]);
+  };
+  const before = read(source);
+  const worker = t.mock.fn(async (cwd: string) => {
+    writeFileSync(join(cwd, 'price.ts'), before.replace('total - discount', 'Math.max(0, total - discount)'));
+  });
+  const result = await runPipeline({ mode, offline, worker });
+  assert.equal(result.verdict, 'LOCAL_PASS');
+  assert.deepEqual(result.completed, stages);
+  assert.equal(read(source), before);
+  const dir = join(root, result.run);
+  const proof = (file: string) => JSON.parse(JSON.parse(read(join(dir, file))).json);
+  const ids = new Set<string>();
+  for (const stage of stages) {
+    const receipt = proof(`${stage}.receipt`);
+    assert.equal(receipt.version, protocolVersion);
+    assert.equal(receipt.run, result.run);
+    assert.equal(receipt.tool, tools[stage]);
+    ids.add(receipt.decisionRunId);
+    ids.add(receipt.runId);
+  }
+  assert.equal(ids.size, 8);
+  assert.deepEqual(proof('Reproduction.json').replays, [-1, -1, -1]);
+  assert.equal(proof('Guardian.json').seeds.length * 200, 600);
+  const { events, usage } = history(result.run);
+  assert.equal(usage.length, 8);
+  assert.deepEqual(events.filter(e => e.event === 'TOOL_EXECUTION_STARTED').map(e => e.stage), stages);
+  for (const file of ['Repair.decision', 'Repair.tool.json', 'Repair.receipt']) {
+    const path = join(dir, file);
+    const saved = read(path);
+    const json = JSON.stringify({ ...proof(file), digest: hash('different') });
+    writeFileSync(path, JSON.stringify({ json, digest: hash(json) }));
+    assert.equal((await runPipeline({ mode, offline, worker, resume: result.run })).verdict, 'NEEDS_REVIEW');
+    writeFileSync(path, saved);
+  }
+  assert.equal(requests.length, 8);
+  assert.equal(worker.mock.callCount(), 1);
+});
+
 function wire(ack?: string) {
   const fn = { name: tools.Explorer };
   return JSON.stringify({ tools: [{ function: fn }], parallel_tool_calls: false,
     tool_choice: ack ? 'none' : { type: 'function', function: fn }, messages: [{ role: 'tool', content: ack }] });
 }
+
+test('checkout-v1 historical sealed finding remains readable without executing or rewriting it', () => {
+  const dir = mkdtempSync(join(root, 'test-'));
+  const finding = { seed: 2026, path: '7:0:1:0', shrinks: 3, runs: 8, input: [0, 1], expected: 0, actual: -1 };
+  const json = JSON.stringify(finding);
+  const file = join(dir, 'Explorer.json');
+  const encoded = JSON.stringify({ json, digest: hash(json) });
+  writeFileSync(file, encoded);
+  assert.deepEqual(previous(dir, 'Explorer'), finding);
+  assert.equal(read(file), encoded);
+});
 
 test('missing receipt blocks a second turn before transport', () => {
   const db = openLedger(':memory:');
@@ -159,6 +277,51 @@ test('HTTP 400 tool_use_failed stays blocked after actual-consumption settlement
   assert.deepEqual(JSON.parse(read(join(dir, 'status.json'))), result);
 });
 
+test('SIMULATED Guardian JSON parse failure stops at dispatch seven; settlement cannot approve the candidate', async t => {
+  const offline = t.mock.fn<typeof fetch>(async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    const name = body.tools[0].function.name;
+    if (name === tools.Guardian) return Response.json({ error: { code: 'tool_use_failed',
+      type: 'invalid_request_error', message: 'Failed to parse tool call arguments as JSON' } }, { status: 400 });
+    const ack = JSON.stringify(body.messages).match(/ACK-[a-f0-9]{16}/)?.[0];
+    return ack ? answer('stop', [], ack) : answer('tool_calls', [call(name)]);
+  });
+  const worker = t.mock.fn(async (cwd: string) => {
+    writeFileSync(join(cwd, 'price.ts'), read(source).replace('total - discount', 'Math.max(0, total - discount)'));
+  });
+  const result = await pipeline({ mode, offline, worker });
+  assert.equal(result.verdict, 'BLOCKED');
+  assert.deepEqual(result.completed, ['Explorer', 'Reproduction', 'Repair']);
+  assert.equal(worker.mock.callCount(), 1);
+  assert.equal(offline.mock.callCount(), 7);
+  const dir = join(root, result.run);
+  assert.ok(existsSync(join(dir, 'Guardian.intent')));
+  for (const file of ['Guardian.json', 'Guardian.tool.json', 'Guardian.receipt', 'complete']) {
+    assert.ok(!existsSync(join(dir, file)));
+  }
+  const { events, timing, usage } = history(result.run);
+  assert.ok(!events.some(e => e.stage === 'Guardian'));
+  const guardian = timing.filter(e => e.stage === 'Guardian');
+  assert.deepEqual(guardian.map(e => e.event), ['REQUEST_RESERVED', 'REQUEST_DISPATCHED', 'REQUEST_STOPPED']);
+  assert.equal(guardian[2].reason, 'invalid-request');
+  assert.equal(guardian[2].dispatched, 1);
+  assert.equal(usage.length, 7);
+  assert.equal(usage[6].state, 'paused');
+  assert.equal(usage[6].tokens, guardian[0].reservedTokens);
+  const db = openLedger(dir);
+  t.after(() => db.close());
+  const failure = db.prepare('SELECT * FROM provider_failures WHERE request=?').get(guardian[2].request)!;
+  assert.deepEqual([failure.usageId, failure.turn, failure.status, failure.providerCode, failure.actual, failure.disposition],
+    [usage[6].id, 1, 400, 'tool_use_failed', null, 'unknown']);
+  const decision = ['--authorize', String(failure.request), 'provider-actual', '206', hash('simulated Guardian export')];
+  assert.equal(reconcile(db, decision).inserted, true);
+  assert.equal(reconcile(db, decision).inserted, false);
+  assert.throws(() => reconcile(db, decision.with(3, '205')), /Conflicting settlement/);
+  assert.equal(db.prepare("SELECT tokens FROM effective_usage WHERE state='settled'").get()?.tokens, 206);
+  assert.deepEqual(db.prepare('SELECT * FROM usage ORDER BY id').all(), usage);
+  assert.deepEqual(JSON.parse(read(join(dir, 'status.json'))), result);
+});
+
 type Fault = 'wrong-ack' | 'unexpected-call' | 'execution' | 'success';
 for (const fault of ['success', 'wrong-ack', 'unexpected-call', 'execution'] as Fault[]) {
   test(`SIMULATED four-agent Omega contract, Repair: ${fault}`, async () => {
@@ -209,7 +372,11 @@ for (const fault of ['success', 'wrong-ack', 'unexpected-call', 'execution'] as 
       assert.equal(result.verdict, 'LOCAL_PASS');
       assert.deepEqual(result.completed, stages);
       for (const stage of stages) {
-        assert.deepEqual(events.filter(e => e.stage === stage).map(e => e.event), ['MODEL_RESPONSE_RECEIVED',
+        const legacy = events.filter(e => e.stage === stage);
+        assert.equal(legacy[2].tool, tools[stage]);
+        assert.equal(legacy[2].argumentsValid, 1);
+        assert.equal(legacy[7].receipt, 1);
+        assert.deepEqual(legacy.map(e => e.event), ['MODEL_RESPONSE_RECEIVED',
           'TOOL_CALL_REQUESTED', 'TOOL_CALL_VALIDATED', 'TOOL_EXECUTION_STARTED', 'TOOL_EXECUTION_COMPLETED',
           'TOOL_RECEIPT_CREATED', 'MODEL_RESPONSE_RECEIVED', 'ACKNOWLEDGMENT_VALIDATED']);
       }

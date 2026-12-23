@@ -3,14 +3,15 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pipelineMs } from './budget.ts';
-import { stages } from './contracts.ts';
+import { stages, type Boundary, type Stage } from './contracts.ts';
 import type { Worker } from './guardian.ts';
 import { admission, ledger, loadNight, own, persist, type Job, type Schedule, type State } from './night.ts';
 import { pipeline } from './pipeline.ts';
 import { publish, report } from './report.ts';
 import { artifact, execution } from './storage.ts';
 
-interface Controls { signal: AbortSignal; authorizeLive?: boolean; fixture?: Worker; afterRepairCheckpoint?: () => void }
+interface Controls { signal: AbortSignal; authorizeLive?: boolean; fixture?: Worker; afterRepairCheckpoint?: () => void;
+  boundary?: (stage: Stage, phase: Boundary) => void }
 async function fixture(cwd: string) {
   const path = artifact(join(cwd, 'price.ts'));
   writeFileSync(path, readFileSync(path, 'utf8').replace('total - discount', 'Math.max(0, total - discount)'));
@@ -45,17 +46,20 @@ function recovery(s: Schedule, job: Job) {
     if (prior.verdict !== 'LOCAL_PASS') return prior.verdict;
     assert.ok(has('complete'));
   }
-  assert.ok(has('checkpoint.json') && has('journal.json') && has('Explorer.receipt') && !has('paused'));
+  assert.ok(has('journal.json') && has('Explorer.decision.intent') && !has('paused'));
+  if (has('Explorer.receipt')) assert.ok(has('checkpoint.json'));
   const db = ledger(s);
   try {
     const dispatched = db.prepare('SELECT DISTINCT stage FROM usage WHERE run=?').all(job.run);
     for (const stage of stages) {
       const receipt = has(`${stage}.receipt`);
-      assert.equal(has(`${stage}.intent`), receipt);
-      assert.equal(dispatched.some(row => row.stage === stage), receipt);
+      const decision = has(`${stage}.decision.intent`);
+      assert.equal(dispatched.some(row => row.stage === stage), decision);
+      if (receipt) assert.ok(decision && has(`${stage}.ack`));
+      if (has(`${stage}.intent`)) assert.ok(has(`${stage}.tool.json`));
     }
   } finally { db.close(); }
-  if (job.repairIntents) assert.ok(has('Repair.receipt'));
+  if (job.repairIntents) assert.ok(has('Repair.tool.json'));
   // P1 validates the manifest, sealed receipts, Omega SQLite records and patch before resuming.
 }
 async function run(s: Schedule, job: Job, controls: Controls) {
@@ -79,7 +83,8 @@ async function run(s: Schedule, job: Job, controls: Controls) {
   } };
   const shared = { signal, schedule, resume: job.run };
   const result = await pipeline(live ? { ...shared, mode: 'DEMO_LIVE' }
-    : { ...shared, mode: 'SIMULATED', worker: controls.fixture ?? fixture, afterRepairCheckpoint: controls.afterRepairCheckpoint });
+    : { ...shared, mode: 'SIMULATED', worker: controls.fixture ?? fixture, boundary: controls.boundary,
+      afterRepairCheckpoint: controls.afterRepairCheckpoint });
   job.verdict = result.verdict;
   if (controls.signal.aborted) finish(s, job, 'CANCELLED', 'CANCELLED');
   else if (Date.now() > s.end || signal.aborted) finish(s, job, 'BLOCKED', 'WINDOW');

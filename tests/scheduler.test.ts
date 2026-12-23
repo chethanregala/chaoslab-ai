@@ -63,6 +63,32 @@ test('isolated accounting fence and deferral prevent even the first pipeline', a
   }
 });
 
+test('a blocked third slot fences all three remaining slots before dispatch', async t => {
+  const s = create({ ...simulated, count: 6 });
+  t.after(() => rmSync(night(s.id), { recursive: true, maxRetries: 3 }));
+  s.start -= 2 * s.config.intervalMs;
+  s.end = s.start + s.config.durationMs;
+  for (const job of s.jobs) {
+    job.due = s.start + job.index * s.config.intervalMs;
+    if (job.index < 2) {
+      job.state = 'COMPLETED';
+      job.started = job.due;
+      job.finished = job.due + 1;
+    }
+  }
+  persist(s);
+  const db = openLedger(night(s.id));
+  db.prepare("INSERT INTO usage(at,tokens,state) VALUES(0,1366,'paused')").run();
+  db.close();
+  const result = await resume(s.id, { signal });
+  assert.equal(result.state, 'BLOCKED');
+  assert.equal(result.jobs[2].state, 'BLOCKED');
+  assert.equal(result.jobs[2].failure, 'ACCOUNTING');
+  for (const job of result.jobs.slice(3)) {
+    assert.deepEqual([job.state, job.failure, job.attempts, job.repairIntents, job.run], ['SKIPPED', 'UNSAFE', 0, 0, undefined]);
+  }
+});
+
 test('exclusive writer prevents a second process and Ctrl+C ends a cancellable wait', async t => {
   const s = scratch(t);
   const release = own(s.id);
@@ -139,8 +165,8 @@ test('kill actual scheduler after durable Repair; resume same Omega job, continu
       assert.deepEqual(job.proof?.done, stages);
       for (const stage of stages) {
         const rows = events.all(job.run!, stage);
-        assert.deepEqual(rows.map(row => row.event), ['MODEL_RESPONSE_RECEIVED', 'TOOL_CALL_REQUESTED',
-          'TOOL_CALL_VALIDATED', 'TOOL_EXECUTION_STARTED', 'TOOL_EXECUTION_COMPLETED', 'TOOL_RECEIPT_CREATED',
+        assert.deepEqual(rows.map(row => row.event), ['MODEL_RESPONSE_RECEIVED', 'DECISION_RECEIVED',
+          'DECISION_VALIDATED', 'TOOL_EXECUTION_STARTED', 'TOOL_EXECUTION_COMPLETED', 'TOOL_RECEIPT_CREATED',
           'MODEL_RESPONSE_RECEIVED', 'ACKNOWLEDGMENT_VALIDATED']);
         assert.equal(rows[2].tool, tools[stage]);
         assert.equal(rows[2].argumentsValid, 1);
@@ -157,6 +183,31 @@ test('kill actual scheduler after durable Repair; resume same Omega job, continu
   assert.deepEqual(await resume(id, { signal }), result);
   assert.deepEqual(readFileSync(nightFile(id, 'state.json')), before);
 });
+
+for (const phase of ['decision', 'intent', 'capability', 'ack']) {
+  test(`checkout-v2 process killed at Repair ${phase} never duplicates a capability or request`, async t => {
+    const { id } = scratch(t);
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { resume } from './src/scheduler.ts';
+      await resume(process.argv[1], { signal: new AbortController().signal, boundary(stage, at) {
+        if (stage === 'Repair' && at === process.argv[2]) process.kill(process.pid, 'SIGKILL');
+      } });
+    `, id, phase], { timeout: 90000, encoding: 'utf8' });
+    assert.ifError(child.error);
+    assert.notEqual(child.status, 0);
+    const before = loadNight(id).jobs[0];
+    assert.equal(before.state, 'RUNNING', child.stderr);
+    assert.equal(before.repairIntents, Number(phase === 'capability' || phase === 'ack'));
+    const result = await resume(id, { signal });
+    assert.equal(result.jobs[0].run, before.run);
+    const ambiguous = phase === 'intent';
+    assert.equal(result.state, ambiguous ? 'BLOCKED' : 'COMPLETED', JSON.stringify(result.jobs));
+    assert.equal(result.resources?.requests, ambiguous ? 5 : 8);
+    assert.equal(result.resources?.repairIntents, ambiguous ? 0 : 1);
+    assert.equal(result.resources?.repairReceipts, ambiguous ? 0 : 1);
+    assert.equal(result.latestGuardian, ambiguous ? null : 'LOCAL_PASS');
+  });
+}
 
 test('kill during worker leaves an ambiguous intent; restart cannot invoke repair again', async t => {
   const { id } = scratch(t);

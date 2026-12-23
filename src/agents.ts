@@ -6,7 +6,7 @@ import { parseEnv } from 'node:util';
 import { agent, createOmega, createProviderFromModel, DurableRunController, tool,
   type ModelStreamStallOptions, type SqliteDurableRunStore } from '@future-agi/omega-core';
 import { deadlines, metered, model, Paused } from './budget.ts';
-import { stages, type Mode, type Stage } from './contracts.ts';
+import { decisions, stages, type Mode, type Stage } from './contracts.ts';
 
 const spec = `groq:${model}`;
 const duties = {
@@ -35,15 +35,80 @@ export interface Session {
   simulationEpoch?: number; mode: Mode; run: string; dir: string; offline?: typeof fetch; ledger: DatabaseSync; store: SqliteDurableRunStore; signal: AbortSignal; deadline: number;
 }
 
-export async function dispatch(session: Session, stage: Stage, action: (signal: AbortSignal) => Promise<unknown>) {
-  const { mode, run, ledger, store, signal } = session;
-  const live = mode === 'DEMO_LIVE';
+function simulatedText(content: string): typeof fetch {
+  return async () => Response.json({ model, choices: [{ index: 0, finish_reason: 'stop',
+    message: { role: 'assistant', content } }], usage: { prompt_tokens: 120, completion_tokens: 30 } },
+  { headers: { 'x-ratelimit-limit-requests': '100', 'x-ratelimit-limit-tokens': '8000',
+    'x-ratelimit-remaining-requests': '90', 'x-ratelimit-remaining-tokens': '7000' } });
+}
+
+export function validateAnswer(stage: Stage, content: unknown, ack?: string): asserts content is string {
+  assert.ok(typeof content === 'string');
+  if (ack !== undefined) return assert.equal(content, ack);
+  // JSON.parse alone would silently accept duplicate decision keys.
+  assert.match(content, /^[\t\n\r ]*\{\s*"decision"\s*:\s*"[A-Z_]+"\s*\}[\t\n\r ]*$/);
+  assert.deepEqual(JSON.parse(content), { decision: decisions[stage] });
+}
+
+// One explicit durable run per phase. No provider-directed tools, retries or fallback.
+export async function modelTurn(session: Session, stage: Stage, input: string, bind: (id: string) => void, ack?: string) {
+  const { run, ledger, store, signal } = session;
+  const live = session.mode === 'DEMO_LIVE';
+  const apiKey = live ? parseEnv(readFileSync('.env', 'utf8')).GROQ_API_KEY?.trim() : 'offline';
+  assert.ok(apiKey);
+  const decision = decisions[stage];
+  const format = { type: 'json_schema' as const, name: stage, schema: { type: 'object',
+    properties: { decision: { type: 'string', enum: [decision, 'DECLINE'] } }, required: ['decision'], additionalProperties: false } };
+  const send = live ? fetch : session.offline ?? simulatedText(ack ?? JSON.stringify({ decision }));
+  let paused = false;
+  let sent = false;
+  const transport = metered(ledger, run, stage, send, signal,
+    live ? Date.now : () => (session.simulationEpoch ?? 0) + (stages.indexOf(stage) + 1) * 120_000,
+    live ? session.deadline : undefined, undefined, ack ? 1 : 0);
+  const provider = createProviderFromModel(spec, { env: {}, apiKey, oneKey: false, retry: false, nativeStructuredOutput: true,
+    fetch: async (url, init) => {
+      signal.throwIfAborted();
+      assert.ok(!sent);
+      sent = true;
+      const body = JSON.parse(String(init?.body));
+      assert.ok(!body.stream && !('tools' in body) && !('tool_choice' in body) && !('functions' in body));
+      assert.deepEqual(body.response_format, ack ? undefined : { type: 'json_schema',
+        json_schema: { name: stage, schema: format.schema, strict: true } });
+      const response = await transport(url, init).catch(error => { paused = true; throw error; });
+      const { choices, usage } = await response.json();
+      assert.ok(Array.isArray(choices) && choices.length === 1 && choices[0].finish_reason === 'stop');
+      const message = choices[0].message;
+      assert.ok(message.role === 'assistant' && message.refusal == null && message.function_call == null);
+      assert.ok(message.tool_calls == null || (Array.isArray(message.tool_calls) && !message.tool_calls.length));
+      try { validateAnswer(stage, message.content, ack); }
+      catch { throw Error('Invalid specialist response'); }
+      signal.throwIfAborted();
+      init?.signal?.throwIfAborted();
+      return Response.json({ model, usage: { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens },
+        choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: message.content } }] });
+    }, ...deadlines satisfies ModelStreamStallOptions });
+  const specialist = agent({ name: stage, model: spec, instructions: ack ? 'Copy only the exact ACK token for the completed operation.' :
+    `${duties[stage]} Authorize ${decision} only for this application-bound operation; otherwise DECLINE. Return JSON.` });
+  const runtime = createOmega({ agents: [specialist], providers: [{ id: spec, supports: provider.supports,
+    generate: request => provider.generate({ ...request, responseFormat: ack ? undefined : format, reasoningEffort: 'low',
+      signal: request.signal ? AbortSignal.any([request.signal, signal]) : signal }) }] }).runtime;
+  const controller = new DurableRunController({ runtime, store, maxRunDurationMs: 600_000 });
+  const queued = await controller.submit(specialist.spec, { input }, { retry: { maxAttempts: 1 } });
+  bind(queued.id);
+  const record = await controller.dispatch(queued.id);
+  if (paused) throw new Paused('Provider unavailable');
+  assert.ok(sent && record.status === 'succeeded');
+}
+
+// checkout-v1 exists only to exercise the original incident fixtures.
+export async function legacyDispatch(session: Session, stage: Stage, action: (signal: AbortSignal) => Promise<unknown>) {
+  const { run, ledger, store, signal } = session;
+  assert.equal(session.mode, 'SIMULATED');
   const name = tools[stage];
-  const key = live ? parseEnv(readFileSync('.env', 'utf8')).GROQ_API_KEY?.trim() : 'offline';
-  assert.ok(key);
+  const key = 'offline';
   const contract = protocol(ledger, run, session.dir, stage);
-  const transport = metered(ledger, run, stage, live ? fetch : session.offline ?? simulated(name), signal,
-    live ? Date.now : () => (session.simulationEpoch ?? 0) + (stages.indexOf(stage) + 1) * 120_000, live ? session.deadline : undefined, contract.onRequest);
+  const transport = metered(ledger, run, stage, session.offline ?? simulated(name), signal,
+    () => (session.simulationEpoch ?? 0) + (stages.indexOf(stage) + 1) * 120_000, undefined, contract.onRequest);
   let paused = false;
   const provider = createProviderFromModel(spec, { env: {}, apiKey: key, oneKey: false, retry: false,
     fetch: async (url, init) => {

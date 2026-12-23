@@ -109,8 +109,8 @@ function stopReason(signal: AbortSignal, overall: AbortSignal, expired: boolean)
 }
 
 export function metered(db: DatabaseSync, run: string, stage: string, send: typeof fetch, signal: AbortSignal,
-  clock = Date.now, deadline = clock() + pipelineMs, onRequest?: (id: string) => void) {
-  let attempts = 0;
+  clock = Date.now, deadline = clock() + pipelineMs, onRequest?: (id: string) => void, priorTurns: 0 | 1 = 0) {
+  let attempts: number = priorTurns;
   const transport: typeof fetch = async (url, init) => {
     const caller = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
     let end = Math.min(deadline, clock() + deadlines.firstByteTimeoutMs);

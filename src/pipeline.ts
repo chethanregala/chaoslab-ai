@@ -4,7 +4,9 @@ import { basename, join } from 'node:path';
 import { artifact, database, execution, night, publishStatus } from './storage.ts';
 import { AgentWorkflowRunner, createOmega, FileOmegaDurableTaskJournalStore, SqliteDurableRunStore,
   tool, type AgentWorkflow } from '@future-agi/omega-core';
-import { dispatch, type Session } from './agents.ts';
+import { legacyDispatch, type Session } from './agents.ts';
+import { decisionStage, progress } from './decision.ts';
+import { protocolVersion, type Boundary } from './contracts.ts';
 import { openLedger, Paused, pipelineMs } from './budget.ts';
 import { stages, type Evidence, type Stage, type Verdict } from './contracts.ts';
 import { explore, hash, original, read, reproduce, save, source } from './discovery.ts';
@@ -14,7 +16,7 @@ import { runTirion } from './worker.ts';
 import { trustedTirion } from '../scripts/tirion-smoke.ts';
 
 const graph: AgentWorkflow = {
-  id: 'checkout-v1', name: 'Checkout crew',
+  id: protocolVersion, name: 'Checkout crew',
   nodes: [...stages.map(id => ({ id, kind: 'tool' as const, config: { tool: `stage_${id}`, arguments: {} } })),
     { id: 'done', kind: 'output' }],
   edges: stages.map((id, index) => ({ id: `after_${id}`, source: id, target: stages[index + 1] ?? 'done' })),
@@ -23,7 +25,8 @@ const graph: AgentWorkflow = {
 type Options = { resume?: string; signal?: AbortSignal; schedule?: {
   id: string; job: number; bind: (run: string) => void; repairIntent: () => void;
 } } & (
-  { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; afterRepairCheckpoint?: () => void; interruptAfter?: Stage; testLedgerDir?: string } | { mode: 'DEMO_LIVE' }
+  { mode: 'SIMULATED'; worker: Worker; offline?: typeof fetch; legacyV1?: boolean;
+    boundary?: (stage: Stage, phase: Boundary) => void; afterRepairCheckpoint?: () => void; interruptAfter?: Stage; testLedgerDir?: string } | { mode: 'DEMO_LIVE' }
 );
 const unpack = (path: string) => JSON.parse(readFileSync(artifact(path), 'utf8'));
 function sealed(path: string, data: unknown) {
@@ -63,9 +66,7 @@ async function transition(dir: string, stage: Stage, options: Options, session: 
     previous(dir, parent);
   }
   if (existsSync(receipt)) return load(receipt).runId;
-  // Exclusive intent is a fence: ambiguous external effects are never automatically repeated.
-  save(join(dir, `${stage}.intent`), new Date().toISOString());
-  const record = await dispatch(session, stage, async signal => {
+  const action = async (signal: AbortSignal) => {
     const result = await perform(dir, stage, options, signal);
     signal.throwIfAborted();
     if (stage === 'Repair') {
@@ -75,17 +76,36 @@ async function transition(dir: string, stage: Stage, options: Options, session: 
     }
     sealed(evidence, result);
     return result;
-  }).catch(error => {
+  };
+  try {
+    if (options.mode === 'SIMULATED' && options.legacyV1) {
+      save(join(dir, `${stage}.intent`), new Date().toISOString());
+      const record = await legacyDispatch(session, stage, action);
+      sealed(receipt, { ...record, digest: hash(read(evidence)) });
+      return record.runId;
+    }
+    return await decisionStage(session, stage, async () => { await action(session.signal); },
+      options.mode === 'SIMULATED' ? options.boundary : undefined);
+  } catch (error) {
     if (error instanceof Paused) save(join(dir, 'paused'), stage);
     throw error;
-  });
-  sealed(receipt, { ...record, digest: hash(read(evidence)) });
-  return record.runId;
+  }
 }
 
-async function validate(dir: string, session: Session) {
+async function validate(dir: string, session: Session, legacy: boolean) {
   const completed: Stage[] = [];
   for (const stage of stages) {
+    if (!legacy) {
+      const size = progress(dir, stage);
+      const used = session.ledger.prepare('SELECT count(*) n FROM usage WHERE run=? AND stage=?').get(session.run, stage)!.n;
+      if (!size) { assert.equal(used, 0); continue; }
+      assert.equal(stage, stages[completed.length]);
+      assert.equal(used, size >= 6 ? 2 : 1);
+      if (!existsSync(join(dir, `${stage}.receipt`))) continue;
+      await decisionStage(session, stage);
+      completed.push(stage);
+      continue;
+    }
     const receipt = join(dir, `${stage}.receipt`);
     if (!existsSync(receipt)) {
       if (existsSync(join(dir, `${stage}.intent`))) throw Error('Uncertain stage');
@@ -108,12 +128,29 @@ async function validate(dir: string, session: Session) {
 }
 
 async function execute(dir: string, options: Options, session: Session): Promise<Verdict> {
-  const completed = await validate(dir, session);
+  const legacy = options.mode === 'SIMULATED' && !!options.legacyV1;
+  const completed = await validate(dir, session, legacy);
+  if (!legacy && existsSync(join(dir, 'Repair.tool.json'))) verifyArtifacts(dir, previous(dir, 'Reproduction'), previous(dir, 'Repair'));
   const checkpoint = join(dir, 'checkpoint.json');
-  if (completed.length === stages.length && existsSync(join(dir, 'complete'))) return previous(dir, 'Guardian').verdict;
+  const saved = existsSync(artifact(checkpoint)) ? load(checkpoint) : undefined;
+  if (!legacy && saved) {
+    assert.equal(saved.state.input, session.run);
+    const done = saved.completedNodeIds.filter((id: string) => id !== 'done');
+    assert.deepEqual(done, completed.slice(0, done.length));
+    assert.ok(completed.length - done.length <= 1);
+    for (const stage of done) {
+      assert.equal(saved.state.nodes[stage].content, load(join(dir, `${stage}.receipt`)).runId);
+    }
+  }
+  if (existsSync(artifact(join(dir, 'complete')))) {
+    assert.ok(saved && completed.length === stages.length && saved.completedNodeIds.includes('done'));
+    return previous(dir, 'Guardian').verdict;
+  }
+  if (!legacy && completed.length > 1) assert.ok(saved && existsSync(artifact(join(dir, 'journal.json'))));
   const runner = new AgentWorkflowRunner({
     runtime: createOmega({ tools: stages.map(stage => tool({ name: `stage_${stage}`, description: stage,
-      execute: async () => transition(dir, stage, options, session) })) }).runtime,
+      // Only the wrapper can re-enter: exclusive phase intents fence the actual effects.
+      annotations: { idempotent: !legacy }, execute: async () => transition(dir, stage, options, session) })) }).runtime,
     journal: { store: new FileOmegaDurableTaskJournalStore(artifact(join(dir, 'journal.json'))), runId: session.run },
     onCheckpoint(value) {
       sealed(`${checkpoint}.tmp`, value);
@@ -126,10 +163,9 @@ async function execute(dir: string, options: Options, session: Session): Promise
     },
   });
   const input = { input: session.run, signal: session.signal };
-  const result = existsSync(checkpoint)
-    ? await runner.resume(graph, input, { checkpoint: load(checkpoint) }) : await runner.run(graph, input);
+  const result = saved ? await runner.resume(graph, input, { checkpoint: saved }) : await runner.run(graph, input);
   assert.equal(result.status, 'succeeded');
-  assert.deepEqual(await validate(dir, session), stages);
+  assert.deepEqual(await validate(dir, session, legacy), stages);
   save(join(dir, 'complete'), new Date().toISOString());
   return previous(dir, 'Guardian').verdict;
 }
@@ -148,7 +184,7 @@ export async function pipeline(options: Options) {
   const dir = execution(options.resume, schedule?.id);
   artifact(join(dir, 'status.json'));
   const run = basename(dir);
-  const identity = { ...(schedule && { schedule: schedule.id, job: schedule.job }), run, mode: options.mode, source: hash(read(source)), tests: hash(read(original)), version: graph.id };
+  const identity = { ...(schedule && { schedule: schedule.id, job: schedule.job }), run, mode: options.mode, source: hash(read(source)), tests: hash(read(original)), version: options.mode === 'SIMULATED' && options.legacyV1 ? 'checkout-v1-fixture' : protocolVersion };
   const manifest = join(dir, 'manifest.json');
   if (options.resume) assert.deepEqual(load(manifest), identity);
   else sealed(manifest, identity);

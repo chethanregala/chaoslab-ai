@@ -1,5 +1,10 @@
 export const stages = ['Explorer', 'Reproduction', 'Repair', 'Guardian'] as const;
 export type Stage = typeof stages[number];
+export const protocolVersion = 'checkout-v2';
+export const decisions = {
+  Explorer: 'EXPLORE_BOUNDARY', Reproduction: 'REPLAY_FAILURE', Repair: 'DELEGATE_REPAIR', Guardian: 'VERIFY_CANDIDATE',
+} as const;
+export type Boundary = 'decision' | 'intent' | 'capability' | 'ack';
 export type Mode = 'SIMULATED' | 'DEMO_LIVE';
 export interface Finding {
   seed: number; path: string; shrinks: number; runs: number;

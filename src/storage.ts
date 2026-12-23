@@ -89,7 +89,7 @@ export function database(dir: string, name: 'omega.sqlite' | 'usage.sqlite') {
 const artifacts = new Set([
   'manifest.json', 'status.json', 'checkpoint.json', 'checkpoint.json.tmp',
   'journal.json', 'paused', 'complete', 'candidate.patch', 'isolation/checkout/price.ts',
-  ...stages.flatMap(stage => ['intent', 'receipt', 'json', 'tool.json'].map(ext => `${stage}.${ext}`)),
+  ...stages.flatMap(stage => ['intent', 'receipt', 'json', 'tool.json', 'decision.intent', 'decision', 'ack.intent', 'ack'].map(ext => `${stage}.${ext}`)),
 ]);
 const snapshotFile = /^(?:baseline|verify-[A-Za-z0-9]{6}\/snapshot)\/(?:examples\/checkout\/price|tests\/(?:checkout|regression)\.test)\.ts$/;
 
