@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { modelTurn, validateAnswer, type Session } from './agents.ts';
+import { modelTurn, validateAnswer, type DecisionContext, type Session } from './agents.ts';
 import { protocolVersion, stages, type Boundary, type Stage } from './contracts.ts';
 import { hash, read, save } from './discovery.ts';
 import { tools } from './protocol.ts';
@@ -44,6 +44,32 @@ export async function decisionStage(session: Session, stage: Stage, execute?: ()
   }
   const logged = (event: string) => ledger.prepare('SELECT request FROM protocol_events WHERE run=? AND stage=? AND event=?').all(run, stage, event);
   const requests = () => ledger.prepare("SELECT request,event FROM events WHERE run=? AND stage=? AND event IN ('REQUEST_DISPATCHED','REQUEST_COMPLETED') ORDER BY id").all(run, stage);
+  function buildContext(): DecisionContext {
+    if (stage === 'Explorer') {
+      const envelope = JSON.parse(read(join(dir, 'manifest.json')));
+      assert.equal(hash(envelope.json), envelope.digest);
+      const data = JSON.parse(envelope.json);
+      return { stage, run, parentHash: identity.parent, sourceHash: data.source, testsHash: data.tests };
+    }
+    const prevStage = stages[index - 1];
+    const priorReceipt = JSON.parse(read(join(dir, `${prevStage}.receipt`)));
+    assert.equal(hash(priorReceipt.json), priorReceipt.digest);
+    const priorEvidenceRaw = read(join(dir, `${prevStage}.json`));
+    assert.equal(hash(priorEvidenceRaw), JSON.parse(priorReceipt.json).digest);
+    const priorEnvelope = JSON.parse(priorEvidenceRaw);
+    assert.equal(hash(priorEnvelope.json), priorEnvelope.digest);
+    const data = JSON.parse(priorEnvelope.json);
+    if (stage === 'Reproduction') {
+      return { stage, run, parentHash: identity.parent, input: data.input, expected: data.expected, actual: data.actual };
+    }
+    if (stage === 'Repair') {
+      assert.ok(data.finding && Array.isArray(data.replays), 'Invalid Reproduction context');
+      return { stage, run, parentHash: identity.parent, input: data.finding.input, expected: data.finding.expected,
+        actual: data.finding.actual, replayCount: data.replays.length, baselineHash: data.baseline, regressionHash: data.regression };
+    }
+    return { stage, run, parentHash: identity.parent, worker: data.worker,
+      beforeHash: data.before, afterHash: data.after, patchHash: data.patch };
+  }
   async function phase(kind: 'decision' | 'ack', ack?: string) {
     const turn = kind === 'decision' ? 1 : 2;
     const offset = (turn - 1) * 2;
@@ -53,7 +79,8 @@ export async function decisionStage(session: Session, stage: Stage, execute?: ()
     signal.throwIfAborted();
     if (!existsSync(artifact(path(intent)))) {
       assert.ok(execute && requests().length === offset);
-      await modelTurn(session, stage, input, runId => seal(intent, { ...identity, input, runId }), ack);
+      const context = ack === undefined ? buildContext() : undefined;
+      await modelTurn(session, stage, input, runId => seal(intent, { ...identity, input, runId }), ack, context);
     }
     const registered = load(intent);
     const { runId } = registered;

@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { decisionInstructions } from '../src/agents.ts';
 import { model, openLedger } from '../src/budget.ts';
-import { decisions, protocolVersion, stages } from '../src/contracts.ts';
+import { decisions, protocolVersion, stages, type Stage } from '../src/contracts.ts';
 import { hash, read, source } from '../src/discovery.ts';
 import { pipeline as runPipeline, previous } from '../src/pipeline.ts';
 import { reconcile } from '../src/reconcile.ts';
@@ -196,6 +197,103 @@ test('checkout-v2 installed Omega strict wire, bound evidence and all eight dura
   }
   assert.equal(requests.length, 8);
   assert.equal(worker.mock.callCount(), 1);
+});
+
+test('P1.17 decisionInstructions enforces verified stage context and rejects missing or contradictory inputs', () => {
+  const run = 'run-Ab12Cd';
+  const h1 = hash('parent');
+  const h2 = hash('source');
+  const h3 = hash('tests');
+  const h4 = hash('patch');
+  const exp = decisionInstructions('Explorer', { stage: 'Explorer', run, parentHash: h1, sourceHash: h2, testsHash: h3 });
+  assert.match(exp, /read-only fast-check/);
+  assert.match(exp, /examples\/checkout\/price\.ts/);
+  assert.ok(exp.includes(h2.slice(0, 12)) && exp.includes(h3.slice(0, 12)));
+  assert.match(exp, /does not claim a defect exists/);
+  assert.match(exp, /DECLINE/);
+
+  const rep = decisionInstructions('Reproduction', { stage: 'Reproduction', run, parentHash: h1, input: [0, 1], expected: 0, actual: -1 });
+  assert.match(rep, /\[0, 1\]/);
+  assert.match(rep, /Explorer receipt sealed/);
+  assert.match(rep, /does not claim replays or tests have already passed/);
+  assert.doesNotMatch(rep, /shrink|candidate\.patch|7:0:1/);
+
+  const rpr = decisionInstructions('Repair', { stage: 'Repair', run, parentHash: h1, input: [0, 1], expected: 0, actual: -1, replayCount: 3, baselineHash: h2, regressionHash: h3 });
+  assert.match(rpr, /restricted isolated worker/);
+  assert.match(rpr, /copied price\.ts only/);
+  assert.match(rpr, /no test files visible/);
+  assert.match(rpr, /does not claim the patch will succeed/);
+  assert.doesNotMatch(rpr, /GROQ_API_KEY|powershell|bash/);
+
+  const grdSame = decisionInstructions('Guardian', { stage: 'Guardian', run, parentHash: h1, worker: 'offline fixture', beforeHash: h2, afterHash: h2, patchHash: h4 });
+  assert.match(grdSame, /modified false/);
+  assert.match(grdSame, /does not declare the candidate correct/);
+  assert.match(grdSame, /Deterministic verdict is final/);
+
+  // Fail closed on missing or invalid context
+  assert.throws(() => decisionInstructions('Explorer', undefined), /Invalid specialist decision context/);
+  assert.throws(() => decisionInstructions('Explorer', { stage: 'Repair', run, parentHash: h1, input: [0, 1], expected: 0, actual: -1, replayCount: 3, baselineHash: h2, regressionHash: h3 }), /Invalid specialist decision context/);
+  assert.throws(() => decisionInstructions('Explorer', { stage: 'Explorer', run: '../bad', parentHash: h1, sourceHash: h2, testsHash: h3 }), /Invalid run context/);
+  assert.throws(() => decisionInstructions('Explorer', { stage: 'Explorer', run, parentHash: 'short', sourceHash: h2, testsHash: h3 }), /Invalid parent context/);
+  assert.throws(() => decisionInstructions('Reproduction', { stage: 'Reproduction', run, parentHash: h1, input: [0, 1], expected: 0, actual: 5 }), /Invalid Reproduction result context/);
+  assert.throws(() => decisionInstructions('Repair', { stage: 'Repair', run, parentHash: h1, input: [0, 1], expected: 0, actual: -1, replayCount: 2, baselineHash: h2, regressionHash: h3 }), /Invalid Repair replay context/);
+  assert.throws(() => decisionInstructions('Guardian', { stage: 'Guardian', run, parentHash: h1, worker: 'other' as 'Tirion', beforeHash: h2, afterHash: h3, patchHash: h4 }), /Invalid Guardian worker context/);
+});
+
+test('P1.17 Omega serializes bounded verified context per stage within TPM budget and fails before dispatch on tampered prerequisites', async t => {
+  const decisionSystems: Record<string, string> = {};
+  const ackSystems: Record<string, string> = {};
+  const offline: typeof fetch = async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    const sys = String(body.messages.find((m: { role: string }) => m.role === 'system')?.content ?? '');
+    const stage = (body.response_format?.json_schema?.name ?? stages[Object.keys(ackSystems).length]) as Stage;
+    if (body.response_format) {
+      decisionSystems[stage] = sys;
+      assert.ok(!('tools' in body) && !('functions' in body) && !('tool_choice' in body));
+      assert.equal(body.response_format.json_schema.strict, true);
+      assert.deepEqual(body.response_format.json_schema.schema.properties.decision.enum, [decisions[stage], 'DECLINE']);
+      return answer('stop', [], JSON.stringify({ decision: decisions[stage] }));
+    }
+    ackSystems[stage] = sys;
+    return answer('stop', [], JSON.stringify(body.messages).match(/ACK-[a-f0-9]{16}/)?.[0]);
+  };
+  const before = read(source);
+  const worker = t.mock.fn(async (cwd: string) => {
+    writeFileSync(join(cwd, 'price.ts'), before.replace('total - discount', 'Math.max(0, total - discount)'));
+  });
+  const result = await runPipeline({ mode, offline, worker });
+  assert.equal(result.verdict, 'LOCAL_PASS');
+  assert.equal(worker.mock.callCount(), 1);
+  assert.match(decisionSystems.Explorer, new RegExp(hash(before).slice(0, 12)));
+  assert.match(decisionSystems.Explorer, /does not claim a defect exists/);
+  assert.match(decisionSystems.Reproduction, /\[0, 1\].*Explorer receipt sealed/);
+  assert.match(decisionSystems.Repair, /3 replays.*Reproduction receipt sealed/);
+  assert.match(decisionSystems.Guardian, /worker offline fixture.*modified true.*does not declare the candidate correct/);
+  for (const stage of stages) {
+    assert.equal(ackSystems[stage], 'Copy only the exact ACK token for the completed operation.');
+    assert.doesNotMatch(decisionSystems[stage], /private-test-reasoning|7:0:1:0|Math\.max|GROQ_API_KEY/);
+  }
+  const { timing } = history(result.run);
+  for (const row of timing.filter(e => e.event === 'REQUEST_RESERVED')) {
+    assert.ok(Number(row.reservedTokens) < 2500, `Unexpected large reservation ${row.reservedTokens}`);
+  }
+
+  // Tampered Explorer.json before Reproduction dispatch must fail before sending a 3rd request
+  let calls = 0;
+  const offlineStop: typeof fetch = async (_, init) => {
+    calls++;
+    const body = JSON.parse(String(init?.body));
+    if (body.response_format) return answer('stop', [], JSON.stringify({ decision: decisions.Explorer }));
+    return answer('stop', [], JSON.stringify(body.messages).match(/ACK-[a-f0-9]{16}/)?.[0]);
+  };
+  const paused = await runPipeline({ mode, offline: offlineStop, worker, interruptAfter: 'Explorer' });
+  assert.deepEqual(paused.completed, ['Explorer']);
+  const expPath = join(root, paused.run, 'Explorer.json');
+  const forged = JSON.stringify({ seed: 2026 });
+  writeFileSync(expPath, JSON.stringify({ json: forged, digest: hash(forged) }));
+  const resumed = await runPipeline({ mode, offline: offlineStop, worker, resume: paused.run });
+  assert.equal(resumed.verdict, 'NEEDS_REVIEW');
+  assert.equal(calls, 2);
 });
 
 function wire(ack?: string) {
